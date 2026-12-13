@@ -1,0 +1,859 @@
+(function (global) {
+  "use strict";
+
+  const SEASON_PRESETS = {
+    winter: { label: "Winter (1 Singles / 4 Doubles)", singlesCount: 1, doublesCount: 4 },
+    spring: { label: "Spring (2 Singles / 3 Doubles)", singlesCount: 2, doublesCount: 3 },
+    summer: { label: "Summer (2 Singles / 3 Doubles)", singlesCount: 2, doublesCount: 3 },
+    fall:   { label: "Fall (2 Singles / 3 Doubles)",   singlesCount: 2, doublesCount: 3 },
+    custom: { label: "Custom Format",                  singlesCount: 2, doublesCount: 3 }
+  };
+
+  function uid(prefix) {
+    const rand = Math.random().toString(36).slice(2, 8);
+    const ts = Date.now().toString(36).slice(-4);
+    return `${prefix}_${ts}${rand}`;
+  }
+
+  /**
+   * Returns ordered court definitions for a match/season.
+   * Example Winter (1S/4D): [1S, 1D, 2D, 3D, 4D] -> 9 player spots
+   * Example Spring (2S/3D): [1S, 2S, 1D, 2D, 3D] -> 8 player spots
+   */
+  function getCourtSlots(singlesCount, doublesCount) {
+    const sCount = Math.max(0, Math.min(6, Number(singlesCount) || 0));
+    const dCount = Math.max(0, Math.min(6, Number(doublesCount) || 0));
+    const slots = [];
+    for (let i = 1; i <= sCount; i++) {
+      slots.push({
+        key: `${i}S`,
+        label: `Singles ${i}`,
+        shortLabel: `${i}S`,
+        type: "singles",
+        size: 1
+      });
+    }
+    for (let i = 1; i <= dCount; i++) {
+      slots.push({
+        key: `${i}D`,
+        label: `Doubles ${i}`,
+        shortLabel: `${i}D`,
+        type: "doubles",
+        size: 2
+      });
+    }
+    return slots;
+  }
+
+  function getMatchFormat(match, season) {
+    if (match && match.formatOverride && typeof match.formatOverride.singlesCount === "number") {
+      return {
+        singlesCount: match.formatOverride.singlesCount,
+        doublesCount: match.formatOverride.doublesCount
+      };
+    }
+    if (season) {
+      return {
+        singlesCount: season.singlesCount != null ? Number(season.singlesCount) : 2,
+        doublesCount: season.doublesCount != null ? Number(season.doublesCount) : 3
+      };
+    }
+    return { singlesCount: 2, doublesCount: 3 };
+  }
+
+  function getTotalSpots(singlesCount, doublesCount) {
+    return (Number(singlesCount) || 0) + (Number(doublesCount) || 0) * 2;
+  }
+
+  function formatMatchDate(dateStr) {
+    if (!dateStr) return "TBD";
+    const parts = dateStr.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString("en-US", {
+      weekday: "short",
+      month: "short",
+      day: "numeric"
+    });
+  }
+
+  function formatMatchDateFull(dateStr) {
+    if (!dateStr) return "Date TBD";
+    const parts = dateStr.split("-").map(Number);
+    if (parts.length !== 3 || parts.some(isNaN)) return dateStr;
+    const d = new Date(parts[0], parts[1] - 1, parts[2]);
+    return d.toLocaleDateString("en-US", {
+      weekday: "long",
+      month: "long",
+      day: "numeric",
+      year: "numeric"
+    });
+  }
+
+  function formatTime12h(timeStr) {
+    if (!timeStr) return "TBD";
+    if (/am|pm/i.test(timeStr)) return timeStr.trim();
+    const match = String(timeStr).trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!match) return timeStr;
+    let h = parseInt(match[1], 10);
+    const m = match[2];
+    const ampm = h >= 12 ? "PM" : "AM";
+    h = h % 12 || 12;
+    return `${h}:${m} ${ampm}`;
+  }
+
+  function getWarmupTime24h(timeStr, minutesBefore) {
+    if (!timeStr) return "";
+    const offset = typeof minutesBefore === "number" ? minutesBefore : 30;
+    const s = String(timeStr).trim();
+    const m = s.match(/^(\d{1,2}):(\d{2})(?:\s*(am|pm))?$/i);
+    if (!m) return "";
+    let h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    const meridiem = m[3] ? m[3].toLowerCase() : "";
+    if (meridiem === "pm" && h < 12) h += 12;
+    if (meridiem === "am" && h === 12) h = 0;
+    const total = ((h * 60 + min - offset) % 1440 + 1440) % 1440;
+    const wh = Math.floor(total / 60);
+    const wm = total % 60;
+    return `${String(wh).padStart(2, "0")}:${String(wm).padStart(2, "0")}`;
+  }
+
+  function formatWarmupTime12h(timeStr, minutesBefore) {
+    const w24 = getWarmupTime24h(timeStr, minutesBefore);
+    return w24 ? formatTime12h(w24) : formatTime12h(timeStr);
+  }
+
+  function normalizePhone(phone) {
+    if (!phone) return "";
+    return String(phone).replace(/[^\d+]/g, "");
+  }
+
+  function formatPhoneDisplay(phone) {
+    const digits = String(phone || "").replace(/\D/g, "");
+    if (digits.length === 10) {
+      return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+    }
+    if (digits.length === 11 && digits.startsWith("1")) {
+      return `(${digits.slice(1, 4)}) ${digits.slice(4, 7)}-${digits.slice(7)}`;
+    }
+    return phone || "";
+  }
+
+  function getAssignedPlayerIds(match) {
+    const ids = new Set();
+    if (!match || !match.lineup) return ids;
+    Object.values(match.lineup).forEach((arr) => {
+      if (Array.isArray(arr)) {
+        arr.forEach((pid) => {
+          if (pid) ids.add(pid);
+        });
+      }
+    });
+    return ids;
+  }
+
+  function getPlayerSeasonStats(playerId, matches, availabilityMap) {
+    let assigned = 0;
+    let available = 0;
+    let maybe = 0;
+    let unavailable = 0;
+
+    matches.forEach((m) => {
+      const assignedSet = getAssignedPlayerIds(m);
+      if (assignedSet.has(playerId)) assigned += 1;
+      const key = `${m.id}_${playerId}`;
+      const avail = availabilityMap[key];
+      const status = avail ? avail.status : "pending";
+      if (status === "available") available += 1;
+      else if (status === "maybe") maybe += 1;
+      else if (status === "unavailable") unavailable += 1;
+    });
+
+    return { assigned, available, maybe, unavailable, totalMatches: matches.length };
+  }
+
+  function parseScoreInt(val) {
+    if (val === "" || val === null || val === undefined) return null;
+    const s = String(val).trim();
+    if (!/^\d{1,2}$/.test(s)) return null;
+    return parseInt(s, 10);
+  }
+
+  /**
+   * Evaluates a single court's score object (Set 1, Set 2, Set 3 / 10-pt Match TB, or Default/Retire).
+   */
+  function evaluateCourtScore(entry) {
+    const e = entry || {};
+    const mode = e.outcome || "auto";
+    const pairs = [
+      [parseScoreInt(e.s1Us), parseScoreInt(e.s1Them)],
+      [parseScoreInt(e.s2Us), parseScoreInt(e.s2Them)],
+      [parseScoreInt(e.s3Us), parseScoreInt(e.s3Them)]
+    ];
+
+    let setsUs = 0;
+    let setsThem = 0;
+    let gamesUs = 0;
+    let gamesThem = 0;
+    const scoreParts = [];
+
+    pairs.forEach(([u, t], idx) => {
+      if (u === null || t === null) return;
+      scoreParts.push(`${u}-${t}`);
+      const isThirdSetTb = idx === 2 && ((u >= 8 || t >= 8) || (u + t === 1));
+      if (u > t) setsUs += 1;
+      else if (t > u) setsThem += 1;
+
+      if (isThirdSetTb) {
+        if (u > t) gamesUs += 1;
+        else if (t > u) gamesThem += 1;
+      } else {
+        gamesUs += u;
+        gamesThem += t;
+      }
+    });
+
+    if (mode === "default_win") {
+      return {
+        outcome: "win",
+        outcomeLabel: "W (Def)",
+        setsUs: 2,
+        setsThem: 0,
+        gamesUs: 12,
+        gamesThem: 0,
+        scoreText: "Default Win",
+        hasScore: true
+      };
+    }
+    if (mode === "default_loss") {
+      return {
+        outcome: "loss",
+        outcomeLabel: "L (Def)",
+        setsUs: 0,
+        setsThem: 2,
+        gamesUs: 0,
+        gamesThem: 12,
+        scoreText: "Default Loss",
+        hasScore: true
+      };
+    }
+    if (mode === "double_default") {
+      return {
+        outcome: "double_default",
+        outcomeLabel: "2x Def",
+        setsUs: 0,
+        setsThem: 0,
+        gamesUs: 0,
+        gamesThem: 0,
+        scoreText: "Double Default",
+        hasScore: true
+      };
+    }
+
+    let outcome = "";
+    let outcomeLabel = "";
+    const baseScore = scoreParts.join(", ");
+
+    if (mode === "retired_win") {
+      outcome = "win";
+      outcomeLabel = "W (Ret)";
+      return {
+        outcome,
+        outcomeLabel,
+        setsUs: Math.max(setsUs, 2),
+        setsThem,
+        gamesUs,
+        gamesThem,
+        scoreText: baseScore ? `${baseScore} (ret.)` : "Win (Retired)",
+        hasScore: true
+      };
+    }
+    if (mode === "retired_loss") {
+      outcome = "loss";
+      outcomeLabel = "L (Ret)";
+      return {
+        outcome,
+        outcomeLabel,
+        setsUs,
+        setsThem: Math.max(setsThem, 2),
+        gamesUs,
+        gamesThem,
+        scoreText: baseScore ? `${baseScore} (ret.)` : "Loss (Retired)",
+        hasScore: true
+      };
+    }
+    if (mode === "win") {
+      outcome = "win";
+      outcomeLabel = "W";
+    } else if (mode === "loss") {
+      outcome = "loss";
+      outcomeLabel = "L";
+    } else if (scoreParts.length > 0) {
+      if (setsUs > setsThem) {
+        outcome = "win";
+        outcomeLabel = "W";
+      } else if (setsThem > setsUs) {
+        outcome = "loss";
+        outcomeLabel = "L";
+      } else if (gamesUs > gamesThem) {
+        outcome = "win";
+        outcomeLabel = "W";
+      } else if (gamesThem > gamesUs) {
+        outcome = "loss";
+        outcomeLabel = "L";
+      }
+    }
+
+    return {
+      outcome,
+      outcomeLabel,
+      setsUs,
+      setsThem,
+      gamesUs,
+      gamesThem,
+      scoreText: baseScore || (outcome === "win" ? "Win" : outcome === "loss" ? "Loss" : ""),
+      hasScore: scoreParts.length > 0 || Boolean(outcome)
+    };
+  }
+
+  /**
+   * Computes court-level & team-level summary for a match.
+   */
+  function evaluateMatchScore(match, season) {
+    const fmt = getMatchFormat(match, season);
+    const slots = getCourtSlots(fmt.singlesCount, fmt.doublesCount);
+    const courtScores = (match && match.courtScores) || {};
+
+    let courtsWon = 0;
+    let courtsLost = 0;
+    let courtsRecorded = 0;
+    let setsWon = 0;
+    let setsLost = 0;
+    let gamesWon = 0;
+    let gamesLost = 0;
+    const perCourt = {};
+
+    slots.forEach((slot) => {
+      const ev = evaluateCourtScore(courtScores[slot.key]);
+      perCourt[slot.key] = ev;
+      if (ev.hasScore) {
+        courtsRecorded += 1;
+        if (ev.outcome === "win") courtsWon += 1;
+        else if (ev.outcome === "loss") courtsLost += 1;
+        setsWon += ev.setsUs;
+        setsLost += ev.setsThem;
+        gamesWon += ev.gamesUs;
+        gamesLost += ev.gamesThem;
+      }
+    });
+
+    let teamScore = (match && match.teamScore) || "";
+    let result = "";
+
+    if (courtsRecorded > 0) {
+      if (courtsWon > courtsLost) {
+        result = "win";
+        teamScore = `W ${courtsWon}-${courtsLost}`;
+      } else if (courtsLost > courtsWon) {
+        result = "loss";
+        teamScore = `L ${courtsWon}-${courtsLost}`;
+      } else {
+        result = "tie";
+        teamScore = `T ${courtsWon}-${courtsLost}`;
+      }
+    } else if (teamScore) {
+      if (/^w\b/i.test(teamScore.trim())) result = "win";
+      else if (/^l\b/i.test(teamScore.trim())) result = "loss";
+      else if (/^t\b/i.test(teamScore.trim())) result = "tie";
+      const m = teamScore.match(/(\d+)\s*-\s*(\d+)/);
+      if (m) {
+        const a = parseInt(m[1], 10);
+        const b = parseInt(m[2], 10);
+        if (result === "loss" && a > b) {
+          courtsWon = b;
+          courtsLost = a;
+        } else {
+          courtsWon = a;
+          courtsLost = b;
+          if (!result) result = a > b ? "win" : a < b ? "loss" : "tie";
+        }
+      }
+    }
+
+    return {
+      slots,
+      perCourt,
+      courtsWon,
+      courtsLost,
+      courtsRecorded,
+      setsWon,
+      setsLost,
+      gamesWon,
+      gamesLost,
+      teamScore,
+      result
+    };
+  }
+
+  /**
+   * Aggregates season team record, USTA tiebreaker stats (courts/sets/games), and player W-L records.
+   */
+  function getSeasonScoreSummary(matches, season, players) {
+    let teamWins = 0;
+    let teamLosses = 0;
+    let teamTies = 0;
+    let courtsWon = 0;
+    let courtsLost = 0;
+    let setsWon = 0;
+    let setsLost = 0;
+    let gamesWon = 0;
+    let gamesLost = 0;
+
+    const pMap = {};
+    (players || []).forEach((p) => {
+      pMap[p.id] = {
+        playerId: p.id,
+        name: p.name,
+        ntrp: p.ntrp,
+        ratingType: p.ratingType || "",
+        wins: 0,
+        losses: 0,
+        singlesW: 0,
+        singlesL: 0,
+        doublesW: 0,
+        doublesL: 0,
+        setsW: 0,
+        setsL: 0
+      };
+    });
+
+    (matches || []).forEach((match) => {
+      const ev = evaluateMatchScore(match, season);
+      const isScored = match.status === "completed" || ev.courtsRecorded > 0 || Boolean(ev.result);
+      if (!isScored) return;
+
+      if (ev.result === "win") teamWins += 1;
+      else if (ev.result === "loss") teamLosses += 1;
+      else if (ev.result === "tie") teamTies += 1;
+
+      courtsWon += ev.courtsWon;
+      courtsLost += ev.courtsLost;
+      setsWon += ev.setsWon;
+      setsLost += ev.setsLost;
+      gamesWon += ev.gamesWon;
+      gamesLost += ev.gamesLost;
+
+      const lineup = match.lineup || {};
+      ev.slots.forEach((slot) => {
+        const cEv = ev.perCourt[slot.key];
+        if (!cEv || (cEv.outcome !== "win" && cEv.outcome !== "loss")) return;
+        const pids = Array.isArray(lineup[slot.key]) ? lineup[slot.key] : [];
+        pids.forEach((pid) => {
+          if (!pid || !pMap[pid]) return;
+          const rec = pMap[pid];
+          if (cEv.outcome === "win") {
+            rec.wins += 1;
+            if (slot.type === "singles") rec.singlesW += 1;
+            else rec.doublesW += 1;
+          } else {
+            rec.losses += 1;
+            if (slot.type === "singles") rec.singlesL += 1;
+            else rec.doublesL += 1;
+          }
+          rec.setsW += cEv.setsUs;
+          rec.setsL += cEv.setsThem;
+        });
+      });
+    });
+
+    const playerRecords = Object.values(pMap)
+      .filter((r) => r.wins + r.losses > 0)
+      .sort((a, b) => {
+        if (b.wins !== a.wins) return b.wins - a.wins;
+        const pctA = a.wins / Math.max(1, a.wins + a.losses);
+        const pctB = b.wins / Math.max(1, b.wins + b.losses);
+        if (pctB !== pctA) return pctB - pctA;
+        return a.name.localeCompare(b.name);
+      });
+
+    return {
+      teamWins,
+      teamLosses,
+      teamTies,
+      courtsWon,
+      courtsLost,
+      setsWon,
+      setsLost,
+      gamesWon,
+      gamesLost,
+      playerRecords
+    };
+  }
+
+  function formatScorecardText(match, season, players, teamName) {
+    if (!match) return "";
+    const ev = evaluateMatchScore(match, season);
+    const byId = Object.fromEntries((players || []).map((p) => [p.id, p]));
+    const lines = [];
+    lines.push(`🎾 ${teamName || "USTA Team"} vs ${match.opponent}${ev.teamScore ? ` — ${ev.teamScore}` : ""}`);
+    lines.push(`📅 ${formatMatchDate(match.date)} (${match.homeAway || "Home"})${match.location ? ` • ${match.location}` : ""}`);
+    lines.push("");
+    ev.slots.forEach((slot) => {
+      const pids = (match.lineup && match.lineup[slot.key]) || [];
+      const names = pids.map((id) => (byId[id] ? byId[id].name : "")).filter(Boolean).join(" / ") || "TBD";
+      const cEv = ev.perCourt[slot.key];
+      const opp = match.courtScores && match.courtScores[slot.key] && match.courtScores[slot.key].opponents
+        ? ` vs ${match.courtScores[slot.key].opponents}`
+        : "";
+      const resStr = cEv && cEv.hasScore ? ` — ${cEv.outcomeLabel} ${cEv.scoreText}`.trim() : " — Pending";
+      lines.push(`${slot.shortLabel}: ${names}${opp}${resStr}`);
+    });
+    return lines.join("\n");
+  }
+
+  async function hashPin(pin) {
+    const text = `courtside_pin_v1:${String(pin || "").trim()}`;
+    if (global.crypto && global.crypto.subtle) {
+      const data = new TextEncoder().encode(text);
+      const buf = await global.crypto.subtle.digest("SHA-256", data);
+      return Array.from(new Uint8Array(buf))
+        .map((b) => b.toString(16).padStart(2, "0"))
+        .join("");
+    }
+    // Simple deterministic fallback for insecure non-HTTPS file:// contexts
+    let h = 2166136261;
+    for (let i = 0; i < text.length; i++) {
+      h ^= text.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return `fnv_${(h >>> 0).toString(16)}`;
+  }
+
+  function createDemoData() {
+    const winterId = "season_winter_2026";
+    const springId = "season_spring_2027";
+
+    const players = [
+      { id: "p_01", name: "Alex Rivera",     ntrp: "4.0", ratingType: "C", preferredCourt: "Both",    isCaptain: true,  active: true, cityState: "Austin, TX", phone: "(555) 010-2401", email: "alex.rivera@example.com", notes: "Captain — prefers 1D or 1S" },
+      { id: "p_02", name: "Jordan Patel",    ntrp: "4.0", ratingType: "C", preferredCourt: "Singles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2402", email: "jordan.patel@example.com", notes: "Strong baseliner, great for 1S" },
+      { id: "p_03", name: "Marcus Chen",     ntrp: "4.0", ratingType: "C", preferredCourt: "Doubles", isCaptain: true,  active: true, cityState: "Austin, TX", phone: "(555) 010-2403", email: "marcus.chen@example.com", notes: "Co-Captain — lefty net player" },
+      { id: "p_04", name: "Samira Brooks",   ntrp: "4.0", ratingType: "S", preferredCourt: "Both",    isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2404", email: "samira.brooks@example.com", notes: "Big serve, flexible court" },
+      { id: "p_05", name: "Devon Holloway",  ntrp: "4.0", ratingType: "C", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2405", email: "devon.h@example.com", notes: "Pairs well with Marcus" },
+      { id: "p_06", name: "Elena Kowalski",  ntrp: "4.0", ratingType: "C", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2406", email: "elena.k@example.com", notes: "Steady ad-side returner" },
+      { id: "p_07", name: "Tyler Nguyen",    ntrp: "4.0", ratingType: "C", preferredCourt: "Singles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2407", email: "tyler.n@example.com", notes: "Prefers 2S or 2D" },
+      { id: "p_08", name: "Rachel Foster",   ntrp: "3.5", ratingType: "C", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2408", email: "rachel.f@example.com", notes: "Playing up from 3.5 — super reliable" },
+      { id: "p_09", name: "Chris Delgado",   ntrp: "4.0", ratingType: "C", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2409", email: "chris.d@example.com", notes: "Available most weekends" },
+      { id: "p_10", name: "Maya Lin",        ntrp: "4.0", ratingType: "A", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2410", email: "maya.lin@example.com", notes: "Quick hands at the net" },
+      { id: "p_11", name: "Benji Wallace",   ntrp: "4.0", ratingType: "C", preferredCourt: "Both",    isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2411", email: "benji.w@example.com", notes: "Good singles backup" },
+      { id: "p_12", name: "Nadia Okafor",    ntrp: "3.5", ratingType: "C", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2412", email: "nadia.o@example.com", notes: "Great lob and poach game" },
+      { id: "p_13", name: "Grant Whitaker",  ntrp: "4.0", ratingType: "S", preferredCourt: "Doubles", isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2413", email: "grant.w@example.com", notes: "Afternoon matches only" },
+      { id: "p_14", name: "Priya Menon",     ntrp: "4.0", ratingType: "C", preferredCourt: "Both",    isCaptain: false, active: true, cityState: "Austin, TX", phone: "(555) 010-2414", email: "priya.m@example.com", notes: "Consistent 3D/4D anchor" }
+    ];
+
+    const seasons = [
+      {
+        id: winterId,
+        name: "Winter 2026-27",
+        seasonType: "winter",
+        singlesCount: 1,
+        doublesCount: 4,
+        teamNumber: "8042193841",
+        flight: "Adult 18+ 4.0 Flight A",
+        tennisLinkUrl: "https://tennislink.usta.com/Leagues/Main/HomePage.aspx"
+      },
+      {
+        id: springId,
+        name: "Spring 2027",
+        seasonType: "spring",
+        singlesCount: 2,
+        doublesCount: 3,
+        teamNumber: "8042295104",
+        flight: "Adult 18+ 4.0 Flight B",
+        tennisLinkUrl: "https://tennislink.usta.com/Leagues/Main/HomePage.aspx"
+      }
+    ];
+
+    const matches = [
+      {
+        id: "m_w1",
+        seasonId: winterId,
+        matchNumber: "1004821",
+        date: "2026-12-06",
+        time: "13:00",
+        opponent: "Westlake Baseline 4.0",
+        homeAway: "Home",
+        location: "South Austin Tennis Center",
+        address: "1000 Cumberland Rd",
+        opposingCaptainName: "Derek Morales",
+        opposingCaptainPhone: "(555) 019-8801",
+        status: "completed",
+        teamScore: "W 4-1",
+        notes: "Courts 1-5 reserved. Bring 1 can of Penn Extra Duty per court.",
+        lineup: {
+          "1S": ["p_02"],
+          "1D": ["p_01", "p_03"],
+          "2D": ["p_05", "p_06"],
+          "3D": ["p_04", "p_10"],
+          "4D": ["p_08", "p_14"]
+        },
+        courtScores: {
+          "1S": { opponents: "D. Morales", s1Us: "6", s1Them: "3", s2Us: "6", s2Them: "4", s3Us: "", s3Them: "", outcome: "auto" },
+          "1D": { opponents: "R. Vance / C. Ortiz", s1Us: "6", s1Them: "4", s2Us: "3", s2Them: "6", s3Us: "10", s3Them: "7", outcome: "auto" },
+          "2D": { opponents: "B. Miller / S. Cho", s1Us: "4", s1Them: "6", s2Us: "5", s2Them: "7", s3Us: "", s3Them: "", outcome: "auto" },
+          "3D": { opponents: "K. Ross / M. Diaz", s1Us: "6", s1Them: "2", s2Us: "6", s2Them: "1", s3Us: "", s3Them: "", outcome: "auto" },
+          "4D": { opponents: "J. Cole / T. Hayes", s1Us: "7", s1Them: "5", s2Us: "6", s2Them: "4", s3Us: "", s3Them: "", outcome: "auto" }
+        }
+      },
+      {
+        id: "m_w2",
+        seasonId: winterId,
+        matchNumber: "1004829",
+        date: "2026-12-20",
+        time: "14:00",
+        opponent: "Barton Creek Aces",
+        homeAway: "Home",
+        location: "South Austin Tennis Center",
+        address: "1000 Cumberland Rd",
+        opposingCaptainName: "Lauren Vega",
+        opposingCaptainPhone: "(555) 019-8802",
+        status: "scheduled",
+        teamScore: "",
+        notes: "Arrive by 1:35 PM for 15-min warm-up. Courts 2-6.",
+        lineup: {
+          "1S": ["p_02"],
+          "1D": ["p_03", "p_05"],
+          "2D": ["p_01", "p_04"],
+          "3D": ["p_06", "p_10"],
+          "4D": ["p_09", "p_14"]
+        }
+      },
+      {
+        id: "m_w3",
+        seasonId: winterId,
+        matchNumber: "1004837",
+        date: "2027-01-10",
+        time: "10:30",
+        opponent: "Cedar Park Net Rushers",
+        homeAway: "Away",
+        location: "Brushy Creek Tennis Club",
+        address: "2400 Brushy Creek Rd",
+        opposingCaptainName: "Kevin Park",
+        opposingCaptainPhone: "(555) 019-8803",
+        status: "scheduled",
+        teamScore: "",
+        notes: "$10 guest court fee per player — pay at front desk.",
+        lineup: {
+          "1S": ["p_07"],
+          "1D": ["p_01", "p_03"],
+          "2D": ["p_05", "p_10"],
+          "3D": ["", ""],
+          "4D": ["", ""]
+        }
+      },
+      {
+        id: "m_w4",
+        seasonId: winterId,
+        matchNumber: "1004845",
+        date: "2027-01-17",
+        time: "13:30",
+        opponent: "Lakeway Topspin",
+        homeAway: "Home",
+        location: "South Austin Tennis Center",
+        address: "1000 Cumberland Rd",
+        opposingCaptainName: "Tanya Alverez",
+        opposingCaptainPhone: "(555) 019-8804",
+        status: "scheduled",
+        teamScore: "",
+        notes: "",
+        lineup: {}
+      },
+      {
+        id: "m_w5",
+        seasonId: winterId,
+        matchNumber: "1004853",
+        date: "2027-01-24",
+        time: "15:00",
+        opponent: "Mueller Match Point",
+        homeAway: "Away",
+        location: "Pharr Tennis Center",
+        address: "4201 Brookview Rd",
+        opposingCaptainName: "Greg Thornton",
+        opposingCaptainPhone: "(555) 019-8805",
+        status: "scheduled",
+        teamScore: "",
+        notes: "",
+        lineup: {}
+      },
+      {
+        id: "m_s1",
+        seasonId: springId,
+        matchNumber: "2009101",
+        date: "2027-03-07",
+        time: "09:30",
+        opponent: "Zilker Clay Breakers",
+        homeAway: "Home",
+        location: "South Austin Tennis Center",
+        address: "1000 Cumberland Rd",
+        opposingCaptainName: "Monica Shah",
+        opposingCaptainPhone: "(555) 019-9901",
+        status: "scheduled",
+        teamScore: "",
+        notes: "Spring opener — 2 Singles / 3 Doubles format!",
+        lineup: {
+          "1S": ["p_02"],
+          "2S": ["p_07"],
+          "1D": ["p_01", "p_03"],
+          "2D": ["p_05", "p_06"],
+          "3D": ["p_04", "p_10"]
+        }
+      },
+      {
+        id: "m_s2",
+        seasonId: springId,
+        matchNumber: "2009112",
+        date: "2027-03-14",
+        time: "11:00",
+        opponent: "Domain Tiebreakers",
+        homeAway: "Away",
+        location: "Northside Racquet Club",
+        address: "11800 Burnet Rd",
+        opposingCaptainName: "Paul Lindqvist",
+        opposingCaptainPhone: "(555) 019-9902",
+        status: "scheduled",
+        teamScore: "",
+        notes: "",
+        lineup: {}
+      },
+      {
+        id: "m_s3",
+        seasonId: springId,
+        matchNumber: "2009124",
+        date: "2027-03-21",
+        time: "13:00",
+        opponent: "River Place Ralliers",
+        homeAway: "Home",
+        location: "South Austin Tennis Center",
+        address: "1000 Cumberland Rd",
+        opposingCaptainName: "Hannah Cho",
+        opposingCaptainPhone: "(555) 019-9903",
+        status: "scheduled",
+        teamScore: "",
+        notes: "",
+        lineup: {}
+      }
+    ];
+
+    const availability = {};
+    const seedAvail = (matchId, list) => {
+      list.forEach(([playerId, status, note]) => {
+        availability[`${matchId}_${playerId}`] = {
+          matchId,
+          playerId,
+          status,
+          note: note || "",
+          updatedAt: new Date().toISOString()
+        };
+      });
+    };
+
+    seedAvail("m_w2", [
+      ["p_01", "available", ""],
+      ["p_02", "available", "Ready for 1S"],
+      ["p_03", "available", ""],
+      ["p_04", "available", ""],
+      ["p_05", "available", ""],
+      ["p_06", "available", ""],
+      ["p_07", "unavailable", "Out of town"],
+      ["p_08", "maybe", "Can sub if needed"],
+      ["p_09", "available", ""],
+      ["p_10", "available", ""],
+      ["p_11", "available", "Happy to play or sub"],
+      ["p_12", "unavailable", "Family event"],
+      ["p_13", "available", "2 PM works great"],
+      ["p_14", "available", ""]
+    ]);
+
+    seedAvail("m_w3", [
+      ["p_01", "available", ""],
+      ["p_02", "unavailable", "Work travel"],
+      ["p_03", "available", ""],
+      ["p_04", "maybe", "Need to confirm childcare"],
+      ["p_05", "available", ""],
+      ["p_06", "available", ""],
+      ["p_07", "available", "Can cover 1S"],
+      ["p_08", "available", ""],
+      ["p_09", "available", ""],
+      ["p_10", "available", ""],
+      ["p_11", "available", ""],
+      ["p_12", "available", ""],
+      ["p_13", "unavailable", "Morning conflict"],
+      ["p_14", "maybe", ""]
+    ]);
+
+    seedAvail("m_w4", [
+      ["p_01", "available", ""],
+      ["p_02", "available", ""],
+      ["p_03", "available", ""],
+      ["p_04", "available", ""],
+      ["p_05", "maybe", ""],
+      ["p_06", "available", ""],
+      ["p_07", "available", ""],
+      ["p_08", "available", ""],
+      ["p_10", "available", ""],
+      ["p_14", "available", ""]
+    ]);
+
+    seedAvail("m_s1", [
+      ["p_01", "available", ""],
+      ["p_02", "available", ""],
+      ["p_03", "available", ""],
+      ["p_04", "available", ""],
+      ["p_05", "available", ""],
+      ["p_06", "available", ""],
+      ["p_07", "available", ""],
+      ["p_08", "available", ""],
+      ["p_10", "available", ""],
+      ["p_11", "maybe", ""]
+    ]);
+
+    return {
+      team: {
+        id: "demo-team",
+        name: "Austin Hard Court 4.0",
+        homeFacility: "South Austin Tennis Center",
+        activeSeasonId: winterId,
+        tennisLinkUrl: "https://tennislink.usta.com/Leagues/Main/HomePage.aspx",
+        captainPinHash: null, // Computed lazily for default PIN "1234"
+        defaultPinHint: "1234"
+      },
+      seasons,
+      players,
+      matches,
+      availability
+    };
+  }
+
+  global.CourtSideModels = {
+    SEASON_PRESETS,
+    uid,
+    getCourtSlots,
+    getMatchFormat,
+    getTotalSpots,
+    formatMatchDate,
+    formatMatchDateFull,
+    formatTime12h,
+    getWarmupTime24h,
+    formatWarmupTime12h,
+    normalizePhone,
+    formatPhoneDisplay,
+    getAssignedPlayerIds,
+    getPlayerSeasonStats,
+    evaluateCourtScore,
+    evaluateMatchScore,
+    getSeasonScoreSummary,
+    formatScorecardText,
+    hashPin,
+    createDemoData
+  };
+})(window);

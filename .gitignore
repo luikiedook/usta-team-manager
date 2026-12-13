@@ -1,0 +1,11 @@
+# Firebase local config & private keys
+public/js/firebase-config.js
+.firebaserc
+.firebase/
+firebase-debug.log
+firestore-debug.log
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp

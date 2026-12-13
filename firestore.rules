@@ -1,0 +1,382 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model — CourtSide USTA
+// ===============================================================
+//
+// Collection: teams
+// Document ID: {teamId} (team share slug, e.g., "austin-40-hardcourt")
+// Fields:
+//   - name: string (required, 1..80 chars)
+//   - homeFacility: string (required, 0..120 chars)
+//   - activeSeasonId: string (required, 0..64 chars)
+//   - tennisLinkUrl: string (required, 0..300 chars, empty or http(s) URL)
+//   - ownerUid: string (required, immutable after create, == creator auth.uid)
+//   - captainUids: list<string> (required, 1..10 items, only editable by ownerUid)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/members
+// Document ID: {uid} (Firebase Auth UID)
+// Fields:
+//   - uid: string (required, immutable, == document ID)
+//   - playerId: string (required, 0..64 chars)
+//   - joinedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/seasons
+// Document ID: {seasonId}
+// Fields:
+//   - name: string (required, 1..80 chars)
+//   - seasonType: string (required, one of winter|spring|summer|fall|custom)
+//   - singlesCount: int (required, 0..6)
+//   - doublesCount: int (required, 0..6)
+//   - teamNumber: string (required, 0..30 chars)
+//   - flight: string (required, 0..100 chars)
+//   - tennisLinkUrl: string (required, 0..300 chars)
+//   - createdAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/players (Non-PII roster info only)
+// Document ID: {playerId}
+// Fields:
+//   - name: string (required, 1..80 chars)
+//   - ntrp: string (required, 1..10 chars)
+//   - ratingType: string (required, 0..4 chars)
+//   - preferredCourt: string (required, Both|Singles|Doubles)
+//   - isCaptain: bool (required)
+//   - active: bool (required)
+//   - cityState: string (required, 0..80 chars)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/player_contacts (Captain-only PII)
+// Document ID: {playerId}
+// Fields:
+//   - phone: string (required, 0..30 chars)
+//   - email: string (required, 0..100 chars)
+//   - notes: string (required, 0..300 chars)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/matches (Non-PII match & lineup info)
+// Document ID: {matchId}
+// Fields:
+//   - seasonId: string (required, 1..64 chars)
+//   - matchNumber: string (required, 0..30 chars)
+//   - date: string (required, 0..20 chars)
+//   - time: string (required, 0..20 chars)
+//   - opponent: string (required, 1..100 chars)
+//   - homeAway: string (required, Home|Away)
+//   - location: string (required, 0..120 chars)
+//   - address: string (required, 0..160 chars)
+//   - opposingCaptainName: string (required, 0..80 chars)
+//   - status: string (required, scheduled|completed|rained_out)
+//   - teamScore: string (required, 0..30 chars)
+//   - notes: string (required, 0..500 chars)
+//   - formatOverride: map or null (optional override with singlesCount/doublesCount)
+//   - lineup: map (required, <= 12 court keys)
+//   - courtScores: map (optional, <= 12 court keys 1S..6S/1D..6D -> { opponents, s1Us..s3Them, outcome })
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/match_contacts (Captain-only PII)
+// Document ID: {matchId}
+// Fields:
+//   - opposingCaptainPhone: string (required, 0..30 chars)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/availability
+// Document ID: {matchId}_{playerId}
+// Fields:
+//   - matchId: string (required, 1..64 chars)
+//   - playerId: string (required, 1..64 chars)
+//   - status: string (required, available|maybe|unavailable|pending)
+//   - note: string (required, 0..200 chars)
+//   - updatedByUid: string (required, == request.auth.uid)
+//   - updatedAt: timestamp (required)
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---- Core Helper Functions ----
+
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalUrl(url) {
+      return url is string && (
+        url.size() == 0 ||
+        (url.size() <= 300 && (url.matches("^https://.*") || url.matches("^http://.*")))
+      );
+    }
+
+    function teamPath(teamId) {
+      return /databases/$(database)/documents/teams/$(teamId);
+    }
+
+    function teamExists(teamId) {
+      return exists(teamPath(teamId));
+    }
+
+    function teamDoc(teamId) {
+      return get(teamPath(teamId)).data;
+    }
+
+    function isTeamOwner(teamId) {
+      return isAuthenticated() && teamExists(teamId) && teamDoc(teamId).ownerUid == request.auth.uid;
+    }
+
+    function isTeamCaptain(teamId) {
+      return isAuthenticated() && teamExists(teamId) && (
+        teamDoc(teamId).ownerUid == request.auth.uid ||
+        request.auth.uid in teamDoc(teamId).captainUids
+      );
+    }
+
+    function isTeamMember(teamId) {
+      return isAuthenticated() && teamExists(teamId) &&
+        exists(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid));
+    }
+
+    function isTeamMemberOrCaptain(teamId) {
+      return isTeamCaptain(teamId) || isTeamMember(teamId);
+    }
+
+    function memberPlayerId(teamId) {
+      return get(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.playerId;
+    }
+
+    // ---- Domain Validators (called on BOTH create and update) ----
+
+    function isValidTeam(data) {
+      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'updatedAt']) &&
+        hasRequiredFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'updatedAt']) &&
+        isValidString(data.name, 1, 80) &&
+        isValidString(data.homeFacility, 0, 120) &&
+        isValidString(data.activeSeasonId, 0, 64) &&
+        isValidOptionalUrl(data.tennisLinkUrl) &&
+        isValidString(data.ownerUid, 1, 128) &&
+        data.captainUids is list &&
+        data.captainUids.size() >= 1 &&
+        data.captainUids.size() <= 10 &&
+        data.ownerUid in data.captainUids &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, uid) {
+      return hasOnlyAllowedFields(['uid', 'playerId', 'joinedAt']) &&
+        hasRequiredFields(['uid', 'playerId', 'joinedAt']) &&
+        data.uid == uid &&
+        isValidString(data.playerId, 0, 64) &&
+        data.joinedAt is timestamp;
+    }
+
+    function isValidSeason(data) {
+      return hasOnlyAllowedFields(['name', 'seasonType', 'singlesCount', 'doublesCount', 'teamNumber', 'flight', 'tennisLinkUrl', 'createdAt']) &&
+        hasRequiredFields(['name', 'seasonType', 'singlesCount', 'doublesCount', 'teamNumber', 'flight', 'tennisLinkUrl', 'createdAt']) &&
+        isValidString(data.name, 1, 80) &&
+        data.seasonType in ['winter', 'spring', 'summer', 'fall', 'custom'] &&
+        data.singlesCount is int && data.singlesCount >= 0 && data.singlesCount <= 6 &&
+        data.doublesCount is int && data.doublesCount >= 0 && data.doublesCount <= 6 &&
+        isValidString(data.teamNumber, 0, 30) &&
+        isValidString(data.flight, 0, 100) &&
+        isValidOptionalUrl(data.tennisLinkUrl) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidPlayer(data) {
+      return hasOnlyAllowedFields(['name', 'ntrp', 'ratingType', 'preferredCourt', 'isCaptain', 'active', 'cityState', 'updatedAt']) &&
+        hasRequiredFields(['name', 'ntrp', 'ratingType', 'preferredCourt', 'isCaptain', 'active', 'cityState', 'updatedAt']) &&
+        isValidString(data.name, 1, 80) &&
+        isValidString(data.ntrp, 1, 10) &&
+        isValidString(data.ratingType, 0, 4) &&
+        data.preferredCourt in ['Both', 'Singles', 'Doubles'] &&
+        data.isCaptain is bool &&
+        data.active is bool &&
+        isValidString(data.cityState, 0, 80) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerContact(data) {
+      return hasOnlyAllowedFields(['phone', 'email', 'notes', 'updatedAt']) &&
+        hasRequiredFields(['phone', 'email', 'notes', 'updatedAt']) &&
+        isValidString(data.phone, 0, 30) &&
+        isValidString(data.email, 0, 100) &&
+        isValidString(data.notes, 0, 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFormatOverride(ov) {
+      return ov == null || (
+        ov is map &&
+        ov.keys().hasOnly(['singlesCount', 'doublesCount']) &&
+        ov.singlesCount is int && ov.singlesCount >= 0 && ov.singlesCount <= 6 &&
+        ov.doublesCount is int && ov.doublesCount >= 0 && ov.doublesCount <= 6
+      );
+    }
+
+    function isValidScoreCell(val) {
+      return (val is string && val.size() <= 4) || (val is int && val >= 0 && val <= 99);
+    }
+
+    function isValidCourtScoreEntry(entry) {
+      return entry is map &&
+        entry.keys().hasOnly(['opponents', 's1Us', 's1Them', 's2Us', 's2Them', 's3Us', 's3Them', 'outcome']) &&
+        (!('opponents' in entry) || isValidString(entry.opponents, 0, 120)) &&
+        (!('s1Us' in entry) || isValidScoreCell(entry.s1Us)) &&
+        (!('s1Them' in entry) || isValidScoreCell(entry.s1Them)) &&
+        (!('s2Us' in entry) || isValidScoreCell(entry.s2Us)) &&
+        (!('s2Them' in entry) || isValidScoreCell(entry.s2Them)) &&
+        (!('s3Us' in entry) || isValidScoreCell(entry.s3Us)) &&
+        (!('s3Them' in entry) || isValidScoreCell(entry.s3Them)) &&
+        (!('outcome' in entry) || entry.outcome in ['', 'auto', 'win', 'loss', 'default_win', 'default_loss', 'double_default', 'retired_win', 'retired_loss']);
+    }
+
+    function isValidCourtScores(scores) {
+      return scores is map &&
+        scores.size() <= 12 &&
+        scores.keys().hasOnly(['1S', '2S', '3S', '4S', '5S', '6S', '1D', '2D', '3D', '4D', '5D', '6D']) &&
+        (!('1S' in scores) || isValidCourtScoreEntry(scores['1S'])) &&
+        (!('2S' in scores) || isValidCourtScoreEntry(scores['2S'])) &&
+        (!('3S' in scores) || isValidCourtScoreEntry(scores['3S'])) &&
+        (!('4S' in scores) || isValidCourtScoreEntry(scores['4S'])) &&
+        (!('5S' in scores) || isValidCourtScoreEntry(scores['5S'])) &&
+        (!('6S' in scores) || isValidCourtScoreEntry(scores['6S'])) &&
+        (!('1D' in scores) || isValidCourtScoreEntry(scores['1D'])) &&
+        (!('2D' in scores) || isValidCourtScoreEntry(scores['2D'])) &&
+        (!('3D' in scores) || isValidCourtScoreEntry(scores['3D'])) &&
+        (!('4D' in scores) || isValidCourtScoreEntry(scores['4D'])) &&
+        (!('5D' in scores) || isValidCourtScoreEntry(scores['5D'])) &&
+        (!('6D' in scores) || isValidCourtScoreEntry(scores['6D']));
+    }
+
+    function isValidMatch(data) {
+      return hasOnlyAllowedFields(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'courtScores', 'updatedAt']) &&
+        hasRequiredFields(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'updatedAt']) &&
+        isValidString(data.seasonId, 1, 64) &&
+        isValidString(data.matchNumber, 0, 30) &&
+        isValidString(data.date, 0, 20) &&
+        isValidString(data.time, 0, 20) &&
+        isValidString(data.opponent, 1, 100) &&
+        data.homeAway in ['Home', 'Away'] &&
+        isValidString(data.location, 0, 120) &&
+        isValidString(data.address, 0, 160) &&
+        isValidString(data.opposingCaptainName, 0, 80) &&
+        data.status in ['scheduled', 'completed', 'rained_out'] &&
+        isValidString(data.teamScore, 0, 30) &&
+        isValidString(data.notes, 0, 500) &&
+        isValidFormatOverride(data.formatOverride) &&
+        data.lineup is map && data.lineup.size() <= 12 &&
+        (!('courtScores' in data) || isValidCourtScores(data.courtScores)) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMatchContact(data) {
+      return hasOnlyAllowedFields(['opposingCaptainPhone', 'updatedAt']) &&
+        hasRequiredFields(['opposingCaptainPhone', 'updatedAt']) &&
+        isValidString(data.opposingCaptainPhone, 0, 30) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidAvailability(data, availId) {
+      return hasOnlyAllowedFields(['matchId', 'playerId', 'status', 'note', 'updatedByUid', 'updatedAt']) &&
+        hasRequiredFields(['matchId', 'playerId', 'status', 'note', 'updatedByUid', 'updatedAt']) &&
+        isValidString(data.matchId, 1, 64) &&
+        isValidString(data.playerId, 1, 64) &&
+        availId == data.matchId + '_' + data.playerId &&
+        data.status in ['available', 'maybe', 'unavailable', 'pending'] &&
+        isValidString(data.note, 0, 200) &&
+        data.updatedByUid == request.auth.uid &&
+        data.updatedAt is timestamp;
+    }
+
+    // ---- Collection Rules ----
+
+    match /teams/{teamId} {
+      // Allow authenticated get by exact teamId link; disallow collection listing
+      allow get: if isAuthenticated();
+      allow list: if false;
+
+      allow create: if isAuthenticated() &&
+        isValidTeam(request.resource.data) &&
+        request.resource.data.ownerUid == request.auth.uid &&
+        request.resource.data.captainUids == [request.auth.uid];
+
+      allow update: if isTeamCaptain(teamId) &&
+        isValidTeam(request.resource.data) &&
+        request.resource.data.ownerUid == resource.data.ownerUid &&
+        (isTeamOwner(teamId) || request.resource.data.captainUids == resource.data.captainUids);
+
+      allow delete: if isTeamOwner(teamId);
+
+      match /members/{uid} {
+        allow read: if isOwner(uid) || isTeamCaptain(teamId);
+        allow create: if isOwner(uid) && teamExists(teamId) && isValidMember(request.resource.data, uid);
+        allow update: if isOwner(uid) && teamExists(teamId) &&
+          isValidMember(request.resource.data, uid) &&
+          request.resource.data.uid == resource.data.uid;
+        allow delete: if isOwner(uid) || isTeamCaptain(teamId);
+      }
+
+      match /seasons/{seasonId} {
+        allow read: if isTeamMemberOrCaptain(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidSeason(request.resource.data);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      match /players/{playerId} {
+        allow read: if isTeamMemberOrCaptain(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidPlayer(request.resource.data);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      // Strictly isolate player PII (phone, email, captain notes) to captains only
+      match /player_contacts/{playerId} {
+        allow read: if isTeamCaptain(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidPlayerContact(request.resource.data);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      match /matches/{matchId} {
+        allow read: if isTeamMemberOrCaptain(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidMatch(request.resource.data);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      // Strictly isolate opposing captain phone numbers to captains only
+      match /match_contacts/{matchId} {
+        allow read: if isTeamCaptain(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidMatchContact(request.resource.data);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      match /availability/{availId} {
+        allow read: if isTeamMemberOrCaptain(teamId);
+        allow create, update: if teamExists(teamId) &&
+          isValidAvailability(request.resource.data, availId) && (
+            isTeamCaptain(teamId) ||
+            (isTeamMember(teamId) && memberPlayerId(teamId) == request.resource.data.playerId)
+          );
+        allow delete: if isTeamCaptain(teamId);
+      }
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

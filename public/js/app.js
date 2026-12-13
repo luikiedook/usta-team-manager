@@ -1,0 +1,2749 @@
+(function (global) {
+  "use strict";
+
+  const M = global.CourtSideModels;
+  const TL = global.CourtSideTennisLink;
+  const MSG = global.CourtSideMessaging;
+
+  const store = new global.CourtSideStore();
+
+  const ui = {
+    activeTab: "schedule",
+    selectedMatchId: "",
+    scoreMatchId: "",
+    lineupOpts: {
+      includeRatings: true,
+      includeNotes: true,
+      forOpposingCaptain: false
+    },
+    rosterSearch: "",
+    rosterFilter: "all",
+    msgAudience: "team", // "team" | "players" | "opposing"
+    msgTemplateId: "availability",
+    msgMatchId: "",
+    msgSinglePlayerId: "",
+    msgBody: "",
+    msgExcludedIds: new Set(),
+    syncSubTab: "schedule", // "schedule" | "roster"
+    syncPasteText: "",
+    syncPreview: null,
+    session: store.getSession()
+  };
+
+  function esc(str) {
+    return String(str == null ? "" : str)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function showToast(message) {
+    const region = document.getElementById("toastRegion");
+    if (!region) return;
+    const el = document.createElement("div");
+    el.className = "toast";
+    el.textContent = message;
+    region.appendChild(el);
+    setTimeout(() => el.remove(), 3200);
+  }
+
+  function getActiveSeason() {
+    const s = store.state;
+    return s.seasons.find((x) => x.id === s.team.activeSeasonId) || s.seasons[0];
+  }
+
+  function getSeasonMatches() {
+    const season = getActiveSeason();
+    if (!season) return [];
+    return store.state.matches
+      .filter((m) => m.seasonId === season.id)
+      .sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+  }
+
+  function getUpcomingMatches() {
+    const matches = getSeasonMatches();
+    const scheduled = matches.filter((m) => m.status !== "completed");
+    return scheduled.length ? scheduled : matches;
+  }
+
+  function getShareUrl() {
+    const url = new URL(global.location.href);
+    url.searchParams.set("team", store.state.team.id || "demo-team");
+    return url.toString();
+  }
+
+  function ensureSelectedMatches() {
+    const matches = getSeasonMatches();
+    const upcoming = getUpcomingMatches();
+    if (!matches.some((m) => m.id === ui.selectedMatchId)) {
+      ui.selectedMatchId = (upcoming[0] || matches[0] || {}).id || "";
+    }
+    if (!matches.some((m) => m.id === ui.scoreMatchId)) {
+      const completed = matches.filter((m) => m.status === "completed");
+      ui.scoreMatchId = (completed[completed.length - 1] || upcoming[0] || matches[0] || {}).id || "";
+    }
+    if (!matches.some((m) => m.id === ui.msgMatchId)) {
+      ui.msgMatchId = (upcoming[0] || matches[0] || {}).id || "";
+    }
+    if (!ui.msgSinglePlayerId && store.state.players.length) {
+      ui.msgSinglePlayerId = store.state.players[0].id;
+    }
+  }
+
+  function refreshMsgDraft() {
+    ensureSelectedMatches();
+    const season = getActiveSeason();
+    const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
+    const tpl = MSG.buildTemplate({
+      audience: ui.msgAudience,
+      templateId: ui.msgTemplateId,
+      team: store.state.team,
+      season,
+      match,
+      upcomingMatches: getUpcomingMatches(),
+      players: store.state.players,
+      availability: store.state.availability,
+      shareUrl: getShareUrl(),
+      singlePlayerId: ui.msgSinglePlayerId
+    });
+    ui.msgBody = tpl.body;
+    ui.msgExcludedIds = new Set();
+  }
+
+  // ---- Dialog Helper ----
+  function openDialog(title, bodyHtml, onBind) {
+    const dlg = document.getElementById("appDialog");
+    document.getElementById("dialogTitle").textContent = title;
+    const body = document.getElementById("dialogBody");
+    body.innerHTML = bodyHtml;
+    if (typeof onBind === "function") onBind(body, dlg);
+    if (!dlg.open) dlg.showModal();
+  }
+
+  function closeDialog() {
+    const dlg = document.getElementById("appDialog");
+    if (dlg.open) dlg.close();
+  }
+
+  function promptCaptainPin(onSuccess) {
+    const hint = store.state.team.defaultPinHint
+      ? `<p class="callout" style="margin:0 0 14px">Demo Captain PIN is <strong>${esc(store.state.team.defaultPinHint)}</strong>. You can customize this anytime under Sync &amp; Settings.</p>`
+      : "";
+
+    openDialog(
+      "Unlock Captain Mode",
+      `${hint}
+       <form id="pinForm" class="form-grid">
+         <div class="form-field full">
+           <label for="pinInput">Captain PIN</label>
+           <input id="pinInput" class="input" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter 4+ digit PIN" required />
+         </div>
+         <div id="pinErr" class="form-field full" style="color:var(--red);font-size:0.84rem;font-weight:700;display:none"></div>
+         <div class="form-field full btn-row" style="justify-content:flex-end">
+           <button type="button" class="btn" data-close-dlg>Cancel</button>
+           <button type="submit" class="btn btn-primary">Unlock Captain Mode</button>
+         </div>
+       </form>`,
+      (body) => {
+        const input = body.querySelector("#pinInput");
+        setTimeout(() => input && input.focus(), 40);
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        body.querySelector("#pinForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const ok = await store.verifyCaptainPin(input.value);
+          if (ok) {
+            ui.session.isCaptainUnlocked = true;
+            store.saveSession(ui.session);
+            closeDialog();
+            showToast("Captain Mode unlocked");
+            renderAll();
+            if (typeof onSuccess === "function") onSuccess();
+          } else {
+            const err = body.querySelector("#pinErr");
+            err.textContent = "Incorrect PIN. Try again.";
+            err.style.display = "block";
+            input.select();
+          }
+        });
+      }
+    );
+  }
+
+  // ---- Header Render ----
+  function renderHeader() {
+    const s = store.state;
+    const season = getActiveSeason();
+    document.getElementById("headerTeamName").textContent = s.team.name || "CourtSide USTA";
+    document.getElementById("headerFlight").textContent = season
+      ? `${season.flight || season.name} • ${season.singlesCount}S / ${season.doublesCount}D`
+      : "USTA League Team";
+
+    const badge = document.getElementById("storageBadge");
+    if (store.mode === "firebase") {
+      badge.textContent = "Firebase Live";
+      badge.className = "status-chip chip-live";
+    } else {
+      badge.textContent = "Local Demo";
+      badge.className = "status-chip chip-local";
+    }
+
+    const seasonSel = document.getElementById("seasonSelect");
+    seasonSel.innerHTML = s.seasons
+      .map(
+        (sn) =>
+          `<option value="${esc(sn.id)}" ${sn.id === season.id ? "selected" : ""}>${esc(sn.name)} (${sn.singlesCount}S/${sn.doublesCount}D)</option>`
+      )
+      .join("");
+
+    const playerSel = document.getElementById("playerIdentitySelect");
+    playerSel.innerHTML =
+      `<option value="">Select your name...</option>` +
+      s.players
+        .slice()
+        .sort((a, b) => a.name.localeCompare(b.name))
+        .map(
+          (p) =>
+            `<option value="${esc(p.id)}" ${p.id === ui.session.currentPlayerId ? "selected" : ""}>${esc(p.name)}</option>`
+        )
+        .join("");
+
+    const capBtn = document.getElementById("captainModeBtn");
+    const capIcon = document.getElementById("captainIcon");
+    const capLabel = document.getElementById("captainBtnLabel");
+    if (ui.session.isCaptainUnlocked) {
+      capBtn.classList.add("unlocked");
+      capIcon.textContent = "🔓";
+      capLabel.textContent = "Captain Active";
+    } else {
+      capBtn.classList.remove("unlocked");
+      capIcon.textContent = "🔒";
+      capLabel.textContent = "Captain Mode";
+    }
+
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.classList.toggle("active", btn.getAttribute("data-tab") === ui.activeTab);
+    });
+  }
+
+  // ---- Tab 1: Schedule & Availability ----
+  function renderScheduleView() {
+    const season = getActiveSeason();
+    const matches = getSeasonMatches();
+    const upcoming = getUpcomingMatches();
+    const nextMatch = upcoming[0] || null;
+    const players = store.state.players.filter((p) => p.active !== false);
+    const isCap = ui.session.isCaptainUnlocked;
+    const meId = ui.session.currentPlayerId;
+    const mePlayer = players.find((p) => p.id === meId);
+
+    let heroHtml = "";
+    if (nextMatch) {
+      const fmt = M.getMatchFormat(nextMatch, season);
+      const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+      const assignedCount = M.getAssignedPlayerIds(nextMatch).size;
+      let availCount = 0;
+      let maybeCount = 0;
+      let outCount = 0;
+      players.forEach((p) => {
+        const av = store.state.availability[`${nextMatch.id}_${p.id}`];
+        const st = av ? av.status : "pending";
+        if (st === "available") availCount++;
+        else if (st === "maybe") maybeCount++;
+        else if (st === "unavailable") outCount++;
+      });
+
+      const myAv = meId ? store.state.availability[`${nextMatch.id}_${meId}`] : null;
+      const mySt = myAv ? myAv.status : "pending";
+
+      heroHtml = `
+        <section class="card hero-match">
+          <div class="hero-eyebrow">
+            <span>Next Match</span>
+            <span class="badge ${nextMatch.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(nextMatch.homeAway.toUpperCase())}</span>
+            <span class="badge badge-format">${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles (${needed} spots)</span>
+          </div>
+          <div class="hero-grid">
+            <div>
+              <h2 class="hero-opponent">vs ${esc(nextMatch.opponent)}</h2>
+              <div class="hero-details">
+                <span>📅 ${esc(M.formatMatchDateFull(nextMatch.date))} at <strong>${esc(M.formatWarmupTime12h(nextMatch.time))}</strong> <span style="opacity:0.8">(warm-up; ${esc(M.formatTime12h(nextMatch.time))} match)</span></span>
+                <span>📍 ${esc(nextMatch.location || "Location TBD")}${nextMatch.address ? ` (${esc(nextMatch.address)})` : ""}</span>
+              </div>
+              <div class="hero-stats">
+                <span class="hero-stat-pill">✅ ${availCount} Available</span>
+                <span class="hero-stat-pill">🤔 ${maybeCount} Maybe</span>
+                <span class="hero-stat-pill">❌ ${outCount} Out</span>
+                <span class="hero-stat-pill">🎾 Lineup: ${assignedCount}/${needed} filled</span>
+              </div>
+              <div class="btn-row" style="margin-top:14px">
+                <button type="button" class="btn btn-volt btn-sm" data-open-lineup="${esc(nextMatch.id)}">
+                  ${isCap ? "Set Match Lineup" : "View Lineup"}
+                </button>
+                <button type="button" class="btn btn-sm" data-quick-copy-lineup="${esc(nextMatch.id)}">📋 Copy Lineup</button>
+                ${isCap ? `<button type="button" class="btn btn-sm" data-msg-opp="${esc(nextMatch.id)}">💬 Text Opposing Captain</button>` : ""}
+              </div>
+            </div>
+
+            <div class="hero-quick-avail">
+              <div class="hero-quick-label">
+                ${mePlayer ? `Your availability (${esc(mePlayer.name.split(" ")[0])}):` : "Pick your name in the top bar to mark availability:"}
+              </div>
+              ${
+                mePlayer
+                  ? `<div class="avail-btn-group">
+                      <button type="button" class="avail-toggle ${mySt === "available" ? "is-available" : ""}" data-hero-avail="available" data-match-id="${esc(nextMatch.id)}">✓ In</button>
+                      <button type="button" class="avail-toggle ${mySt === "maybe" ? "is-maybe" : ""}" data-hero-avail="maybe" data-match-id="${esc(nextMatch.id)}">? Maybe</button>
+                      <button type="button" class="avail-toggle ${mySt === "unavailable" ? "is-unavailable" : ""}" data-hero-avail="unavailable" data-match-id="${esc(nextMatch.id)}">✕ Out</button>
+                    </div>`
+                  : `<div style="font-size:0.82rem;color:#DCE8F7">Use the <strong>Player</strong> dropdown above or tap your row in the grid below.</div>`
+              }
+            </div>
+          </div>
+        </section>`;
+    }
+
+    // Availability Matrix
+    const matrixMatches = matches.filter((m) => m.status !== "completed");
+    const gridMatches = matrixMatches.length ? matrixMatches : matches;
+    const matrixHeaderCols = gridMatches
+      .map((m) => {
+        const fmt = M.getMatchFormat(m, season);
+        const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+        return `
+          <th>
+            <div class="tabular">${esc(M.formatMatchDate(m.date))}</div>
+            <div class="tabular" style="font-size:0.72rem;color:var(--court-blue);font-weight:700">${esc(M.formatWarmupTime12h(m.time))}</div>
+            <div style="font-size:0.73rem;color:var(--ink-500);font-weight:600;max-width:115px;overflow:hidden;text-overflow:ellipsis;margin:0 auto">${esc(m.opponent)}</div>
+            <div style="font-size:0.68rem;color:var(--ink-400)">${esc(m.homeAway)} • ${needed} needed</div>
+          </th>`;
+      })
+      .join("");
+
+    const matrixBodyRows = players
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((p) => {
+        const isMe = p.id === meId;
+        const cells = gridMatches
+          .map((m) => {
+            const av = store.state.availability[`${m.id}_${p.id}`];
+            const st = av ? av.status : "pending";
+            const labelMap = { available: "✓ In", maybe: "? Maybe", unavailable: "✕ Out", pending: "— Set" };
+            const isAssigned = M.getAssignedPlayerIds(m).has(p.id);
+            const title = [
+              `${p.name} — ${st}`,
+              isAssigned ? "Assigned to lineup" : "",
+              av && av.note ? `Note: ${av.note}` : ""
+            ]
+              .filter(Boolean)
+              .join(" | ");
+            return `
+              <td>
+                <button type="button"
+                  class="avail-cell-btn status-${st}"
+                  title="${esc(title)}"
+                  data-cell-avail="${esc(m.id)}|${esc(p.id)}">
+                  ${isAssigned ? '<span class="cell-lineup-dot" title="In lineup"></span>' : ""}
+                  <span>${labelMap[st]}</span>
+                </button>
+              </td>`;
+          })
+          .join("");
+
+        return `
+          <tr class="${isMe ? "is-me" : ""}">
+            <td>
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <span style="font-weight:700">${esc(p.name)}</span>
+                <span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>
+              </div>
+            </td>
+            ${cells}
+          </tr>`;
+      })
+      .join("");
+
+    const matrixFooterCells = gridMatches
+      .map((m) => {
+        const fmt = M.getMatchFormat(m, season);
+        const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+        let yes = 0;
+        players.forEach((p) => {
+          const av = store.state.availability[`${m.id}_${p.id}`];
+          if (av && av.status === "available") yes++;
+        });
+        const ok = yes >= needed;
+        return `<td class="tabular" style="color:${ok ? "var(--green)" : "var(--clay)"}">${yes} / ${needed}</td>`;
+      })
+      .join("");
+
+    const matchRowsHtml = matches.length
+      ? matches
+          .map((m) => {
+            const fmt = M.getMatchFormat(m, season);
+            const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+            const assigned = M.getAssignedPlayerIds(m).size;
+            let yes = 0;
+            players.forEach((p) => {
+              const av = store.state.availability[`${m.id}_${p.id}`];
+              if (av && av.status === "available") yes++;
+            });
+            const dateParts = M.formatMatchDate(m.date).split(",");
+            const scoreEval = M.evaluateMatchScore(m, season);
+            const scoreBadgeCls =
+              scoreEval.result === "loss" ? "badge-loss" : scoreEval.result === "tie" ? "badge-tie" : "badge-win";
+            return `
+              <div class="match-row">
+                <div class="match-date-box tabular">
+                  <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
+                  <div class="match-date-num">${esc((dateParts[1] || m.date || "").trim())}</div>
+                </div>
+                <div class="match-main">
+                  <div class="match-title-row">
+                    <span>vs ${esc(m.opponent)}</span>
+                    <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
+                    <span class="badge badge-format">${fmt.singlesCount}S / ${fmt.doublesCount}D</span>
+                    ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
+                    ${m.matchNumber ? `<span class="badge badge-muted tabular">#${esc(m.matchNumber)}</span>` : ""}
+                  </div>
+                  <div class="match-meta-row">
+                    <span class="tabular">⏰ <strong>${esc(M.formatWarmupTime12h(m.time))}</strong> warm-up (${esc(M.formatTime12h(m.time))} match)</span>
+                    <span>📍 ${esc(m.location || "TBD")}</span>
+                    <span>✅ ${yes} avail</span>
+                    <span>🎾 ${assigned}/${needed} set</span>
+                    ${m.opposingCaptainName ? `<span>👤 Opp Capt: ${esc(m.opposingCaptainName)}</span>` : ""}
+                  </div>
+                </div>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-sm btn-primary" data-open-lineup="${esc(m.id)}">Lineup</button>
+                  <button type="button" class="btn btn-sm" data-open-scores="${esc(m.id)}">🏆 Score</button>
+                  <button type="button" class="btn btn-sm" data-quick-copy-lineup="${esc(m.id)}">📋 Copy</button>
+                  ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(m.id)}">Edit</button>` : ""}
+                </div>
+              </div>`;
+          })
+          .join("")
+      : `<div class="callout">No matches in this season yet. Add matches manually or import your schedule from TennisLink!</div>`;
+
+    return `
+      ${heroHtml}
+
+      <section class="card" style="margin-top:18px">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Season Availability Matrix</h2>
+            <p class="section-sub">Tap any cell to set <strong>In / Maybe / Out</strong> and add an optional note. Blue dot = currently assigned to that match lineup.</p>
+          </div>
+          <div class="btn-row">
+            ${isCap ? `<button type="button" class="btn btn-sm" id="btnSendAvailReminder">💬 Text Availability Reminder</button>` : ""}
+            <button type="button" class="btn btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+          </div>
+        </div>
+        ${
+          gridMatches.length
+            ? `<div class="matrix-wrap">
+                <table class="matrix-table">
+                  <thead>
+                    <tr>
+                      <th>Player (${players.length})</th>
+                      ${matrixHeaderCols}
+                    </tr>
+                  </thead>
+                  <tbody>${matrixBodyRows}</tbody>
+                  <tfoot>
+                    <tr>
+                      <td>Available / Needed</td>
+                      ${matrixFooterCells}
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>`
+            : `<div class="callout">Add upcoming matches to start tracking player availability.</div>`
+        }
+      </section>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">${esc(season.name)} Match Schedule</h2>
+            <p class="section-sub">Default format: <strong>${season.singlesCount} Singles / ${season.doublesCount} Doubles</strong> • ${matches.length} match${matches.length === 1 ? "" : "es"}</p>
+          </div>
+          <div class="btn-row">
+            ${isCap ? `<button type="button" class="btn btn-primary btn-sm" id="btnAddMatch">+ Add Match</button>` : ""}
+            <button type="button" class="btn btn-sm" data-goto-sync="schedule">🔄 Sync from TennisLink</button>
+          </div>
+        </div>
+        <div class="match-list">${matchRowsHtml}</div>
+      </section>
+    `;
+  }
+
+  // ---- Tab 2: Lineup Builder ----
+  function renderLineupView() {
+    ensureSelectedMatches();
+    const season = getActiveSeason();
+    const matches = getSeasonMatches();
+    const match = matches.find((m) => m.id === ui.selectedMatchId) || null;
+    const players = store.state.players.filter((p) => p.active !== false);
+    const isCap = ui.session.isCaptainUnlocked;
+
+    if (!match) {
+      return `
+        <section class="card">
+          <h2 class="section-title">Lineup Builder</h2>
+          <p class="section-sub">No matches found in ${esc(season.name)}. Add a match or import from TennisLink first.</p>
+        </section>`;
+    }
+
+    const fmt = M.getMatchFormat(match, season);
+    const slots = M.getCourtSlots(fmt.singlesCount, fmt.doublesCount);
+    const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+    const assignedSet = M.getAssignedPlayerIds(match);
+
+    // Precompute season play counts so captains can balance playing time
+    const playCounts = new Map();
+    players.forEach((p) => {
+      playCounts.set(p.id, M.getPlayerSeasonStats(p.id, matches, store.state.availability).assigned);
+    });
+
+    const groupOrder = ["available", "maybe", "pending", "unavailable"];
+    const groupLabels = {
+      available: "✅ Available",
+      maybe: "🤔 Maybe",
+      pending: "— No Response",
+      unavailable: "❌ Unavailable"
+    };
+
+    const groupedPlayers = { available: [], maybe: [], pending: [], unavailable: [] };
+    players.forEach((p) => {
+      const av = store.state.availability[`${match.id}_${p.id}`];
+      const st = av ? av.status : "pending";
+      groupedPlayers[st].push({ player: p, note: av ? av.note : "" });
+    });
+    Object.values(groupedPlayers).forEach((arr) => arr.sort((a, b) => a.player.name.localeCompare(b.player.name)));
+
+    const buildSelectHtml = (slotKey, idx, currentPlayerId) => {
+      const optionsHtml = groupOrder
+        .map((grp) => {
+          const items = groupedPlayers[grp];
+          if (!items.length) return "";
+          const opts = items
+            .map(({ player }) => {
+              const usedElsewhere = assignedSet.has(player.id) && player.id !== currentPlayerId;
+              const cnt = playCounts.get(player.id) || 0;
+              const pref = player.preferredCourt !== "Both" ? ` • ${player.preferredCourt[0]}` : "";
+              const suffix = usedElsewhere ? " [Assigned]" : "";
+              return `<option value="${esc(player.id)}" ${player.id === currentPlayerId ? "selected" : ""} ${usedElsewhere ? "disabled" : ""}>${esc(player.name)} (${player.ntrp}${player.ratingType || ""}${pref}, ${cnt} played)${suffix}</option>`;
+            })
+            .join("");
+          return `<optgroup label="${groupLabels[grp]}">${opts}</optgroup>`;
+        })
+        .join("");
+
+      return `
+        <select class="slot-select ${currentPlayerId ? "filled" : ""}"
+          aria-label="${esc(slotKey)} Player ${idx + 1}"
+          data-lineup-slot="${esc(slotKey)}|${idx}">
+          <option value="">— Select Player ${idx + 1} —</option>
+          ${optionsHtml}
+        </select>`;
+    };
+
+    const courtCardsHtml = slots
+      .map((slot) => {
+        const assignedArr = (match.lineup && Array.isArray(match.lineup[slot.key])) ? match.lineup[slot.key] : [];
+        let inner = "";
+        for (let i = 0; i < slot.size; i++) {
+          const pid = assignedArr[i] || "";
+          if (isCap) {
+            inner += buildSelectHtml(slot.key, i, pid);
+          } else {
+            const p = players.find((x) => x.id === pid);
+            inner += `<div class="slot-readonly">
+              <span>${p ? esc(p.name) : '<span style="color:var(--ink-400)">TBD</span>'}</span>
+              ${p ? `<span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>` : ""}
+            </div>`;
+          }
+        }
+        return `
+          <div class="court-card">
+            <div class="court-label-box">
+              <span class="court-code ${slot.type}">${esc(slot.shortLabel)}</span>
+              <span class="court-name">${esc(slot.label)}</span>
+            </div>
+            <div class="court-slots">${inner}</div>
+          </div>`;
+      })
+      .join("");
+
+    const copyPreview = MSG.formatLineupText(match, season, store.state.players, store.state.team.name, ui.lineupOpts);
+
+    // Unassigned available players = ready subs
+    const availSubs = groupedPlayers.available.filter((x) => !assignedSet.has(x.player.id));
+
+    return `
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Match Lineup Builder</h2>
+            <p class="section-sub">
+              ${esc(season.name)} • Format: <strong>${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</strong> (${assignedSet.size}/${needed} spots filled)
+            </p>
+          </div>
+          <div class="btn-row">
+            <select id="lineupMatchSelect" class="select" style="width:auto;min-width:250px" aria-label="Select Match">
+              ${matches
+                .map(
+                  (m) =>
+                    `<option value="${esc(m.id)}" ${m.id === match.id ? "selected" : ""}>${esc(M.formatMatchDate(m.date))} — vs ${esc(m.opponent)} (${m.homeAway})</option>`
+                )
+                .join("")}
+            </select>
+            ${
+              isCap
+                ? `<button type="button" class="btn btn-sm" id="btnFormatOverride">⚙️ Match Format</button>
+                   <button type="button" class="btn btn-sm" id="btnAutoFill">✨ Auto-Fill Available</button>
+                   <button type="button" class="btn btn-sm btn-danger" id="btnClearLineup">Clear</button>`
+                : `<button type="button" class="btn btn-sm btn-primary" id="btnUnlockFromLineup">🔒 Unlock Captain Mode to Edit</button>`
+            }
+          </div>
+        </div>
+
+        <div class="grid-lineup">
+          <div>
+            <div class="callout" style="margin-bottom:14px;display:flex;justify-content:space-between;flex-wrap:wrap;gap:8px">
+              <span><strong>${esc(M.formatMatchDateFull(match.date))}</strong> at ${esc(M.formatTime12h(match.time))} • ${esc(match.homeAway)} • ${esc(match.location || "Location TBD")}</span>
+              ${match.notes ? `<span>📝 ${esc(match.notes)}</span>` : ""}
+            </div>
+            <div class="court-grid">${courtCardsHtml}</div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:14px">
+            <div class="card" style="padding:16px">
+              <div class="section-head" style="margin-bottom:10px">
+                <h3 style="margin:0;font-size:0.98rem;font-weight:800">Copy &amp; Paste Roster / Lineup</h3>
+              </div>
+              <div class="btn-row" style="margin-bottom:10px;font-size:0.82rem">
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                  <input type="checkbox" id="chkOptRatings" ${ui.lineupOpts.includeRatings ? "checked" : ""}/> Ratings
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                  <input type="checkbox" id="chkOptNotes" ${ui.lineupOpts.includeNotes ? "checked" : ""}/> Notes
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
+                  <input type="checkbox" id="chkOptOpp" ${ui.lineupOpts.forOpposingCaptain ? "checked" : ""}/> Opposing Captain format
+                </label>
+              </div>
+              <div id="lineupCopyPreview" class="copy-preview-box">${esc(copyPreview)}</div>
+              <div class="btn-row" style="margin-top:12px">
+                <button type="button" class="btn btn-volt" id="btnCopyLineupMain" style="flex:1">📋 Copy Lineup</button>
+                ${
+                  isCap
+                    ? `<button type="button" class="btn btn-primary" id="btnTextLineup">💬 Text Lineup</button>`
+                    : ""
+                }
+              </div>
+            </div>
+
+            <div class="card" style="padding:16px">
+              <h3 style="margin:0 0 10px;font-size:0.95rem;font-weight:800">Availability Summary</h3>
+              <div style="display:grid;gap:8px;font-size:0.84rem">
+                <div>
+                  <strong style="color:var(--green)">Available Subs / Bench (${availSubs.length}):</strong>
+                  <div style="color:var(--ink-700);margin-top:2px">
+                    ${availSubs.length ? availSubs.map((x) => `${esc(x.player.name)}${x.note ? ` <em>(${esc(x.note)})</em>` : ""}`).join(", ") : "Everyone available is already assigned."}
+                  </div>
+                </div>
+                <div>
+                  <strong style="color:var(--amber)">Maybe (${groupedPlayers.maybe.length}):</strong>
+                  <div style="color:var(--ink-700);margin-top:2px">
+                    ${groupedPlayers.maybe.length ? groupedPlayers.maybe.map((x) => `${esc(x.player.name)}${x.note ? ` <em>(${esc(x.note)})</em>` : ""}`).join(", ") : "None"}
+                  </div>
+                </div>
+                <div>
+                  <strong style="color:var(--red)">Unavailable (${groupedPlayers.unavailable.length}):</strong>
+                  <div style="color:var(--ink-700);margin-top:2px">
+                    ${groupedPlayers.unavailable.length ? groupedPlayers.unavailable.map((x) => `${esc(x.player.name)}${x.note ? ` <em>(${esc(x.note)})</em>` : ""}`).join(", ") : "None"}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+    `;
+  }
+
+  // ---- Tab 2b: Scores & Standings ----
+  function renderScoresView() {
+    ensureSelectedMatches();
+    const season = getActiveSeason();
+    const matches = getSeasonMatches();
+    const players = store.state.players;
+    const byId = Object.fromEntries(players.map((p) => [p.id, p]));
+    const isCap = ui.session.isCaptainUnlocked;
+
+    const summary = M.getSeasonScoreSummary(matches, season, players);
+    const totalTeamMatches = summary.teamWins + summary.teamLosses + summary.teamTies;
+    const winPct = totalTeamMatches ? Math.round((summary.teamWins / totalTeamMatches) * 100) : 0;
+
+    if (!matches.length) {
+      return `
+        <section class="card">
+          <h2 class="section-title">Scores &amp; Season Standings</h2>
+          <p class="section-sub">No matches in ${esc(season.name)} yet. Add matches or import your schedule first.</p>
+          <div class="btn-row" style="margin-top:14px">
+            <button type="button" class="btn btn-primary" data-goto-sync="schedule">Import Schedule</button>
+          </div>
+        </section>`;
+    }
+
+    const match = matches.find((m) => m.id === ui.scoreMatchId) || matches[0];
+    const matchEval = M.evaluateMatchScore(match, season);
+    const fmt = M.getMatchFormat(match, season);
+    const courtScores = match.courtScores || {};
+
+    const matchBadgeCls =
+      matchEval.result === "loss" ? "badge-loss" : matchEval.result === "tie" ? "badge-tie" : matchEval.result === "win" ? "badge-win" : "badge-muted";
+
+    const courtRowsHtml = matchEval.slots
+      .map((slot) => {
+        const pids = (match.lineup && match.lineup[slot.key]) || [];
+        const assignedNames = pids
+          .map((pid) => (byId[pid] ? `${byId[pid].name} (${byId[pid].ntrp})` : ""))
+          .filter(Boolean);
+        const sc = courtScores[slot.key] || {};
+        const ev = matchEval.perCourt[slot.key] || { outcome: "", outcomeLabel: "", scoreText: "" };
+        const rowCls = ev.outcome === "win" ? "is-win" : ev.outcome === "loss" ? "is-loss" : "";
+        const pillCls = ev.outcome === "win" ? "badge-win" : ev.outcome === "loss" ? "badge-loss" : "badge-muted";
+        const curOutcome = sc.outcome || "auto";
+
+        return `
+          <div class="scorecard-court ${rowCls}" data-score-court="${esc(slot.key)}">
+            <div>
+              <span class="badge ${slot.type === "singles" ? "badge-home" : "badge-format"}" style="font-size:0.84rem;padding:5px 10px">${esc(slot.shortLabel)}</span>
+            </div>
+
+            <div style="display:grid;gap:6px;min-width:0">
+              <div style="font-weight:700;font-size:0.9rem;color:var(--ink-900)">
+                ${assignedNames.length ? esc(assignedNames.join(" & ")) : `<span style="color:var(--ink-400);font-weight:600">No lineup set</span>`}
+              </div>
+              <input
+                type="text"
+                class="input"
+                style="padding:6px 9px;font-size:0.82rem"
+                data-score-field="opponents"
+                placeholder="Opponent player${slot.size === 2 ? "s" : ""} (optional)"
+                value="${esc(sc.opponents || "")}"
+                ${isCap ? "" : "disabled"}
+              />
+            </div>
+
+            <div class="score-sets-row">
+              <div class="set-pair">
+                <span class="set-pair-label">Set 1</span>
+                <div class="set-pair-inputs">
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s1Us" aria-label="${esc(slot.label)} Set 1 Us" placeholder="Us" value="${esc(sc.s1Us || "")}" ${isCap ? "" : "disabled"} />
+                  <span class="score-dash">-</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s1Them" aria-label="${esc(slot.label)} Set 1 Opp" placeholder="Opp" value="${esc(sc.s1Them || "")}" ${isCap ? "" : "disabled"} />
+                </div>
+              </div>
+              <div class="set-pair">
+                <span class="set-pair-label">Set 2</span>
+                <div class="set-pair-inputs">
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s2Us" aria-label="${esc(slot.label)} Set 2 Us" placeholder="Us" value="${esc(sc.s2Us || "")}" ${isCap ? "" : "disabled"} />
+                  <span class="score-dash">-</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s2Them" aria-label="${esc(slot.label)} Set 2 Opp" placeholder="Opp" value="${esc(sc.s2Them || "")}" ${isCap ? "" : "disabled"} />
+                </div>
+              </div>
+              <div class="set-pair">
+                <span class="set-pair-label">Set 3 / TB</span>
+                <div class="set-pair-inputs">
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s3Us" aria-label="${esc(slot.label)} Set 3 Us" placeholder="Us" value="${esc(sc.s3Us || "")}" ${isCap ? "" : "disabled"} />
+                  <span class="score-dash">-</span>
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s3Them" aria-label="${esc(slot.label)} Set 3 Opp" placeholder="Opp" value="${esc(sc.s3Them || "")}" ${isCap ? "" : "disabled"} />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <select class="select" style="padding:7px 9px;font-size:0.82rem" data-score-field="outcome" aria-label="${esc(slot.label)} Result" ${isCap ? "" : "disabled"}>
+                <option value="auto" ${curOutcome === "auto" ? "selected" : ""}>Auto (sets)</option>
+                <option value="win" ${curOutcome === "win" ? "selected" : ""}>Win</option>
+                <option value="loss" ${curOutcome === "loss" ? "selected" : ""}>Loss</option>
+                <option value="default_win" ${curOutcome === "default_win" ? "selected" : ""}>Default Win</option>
+                <option value="default_loss" ${curOutcome === "default_loss" ? "selected" : ""}>Default Loss</option>
+                <option value="retired_win" ${curOutcome === "retired_win" ? "selected" : ""}>Retired (Win)</option>
+                <option value="retired_loss" ${curOutcome === "retired_loss" ? "selected" : ""}>Retired (Loss)</option>
+                <option value="double_default" ${curOutcome === "double_default" ? "selected" : ""}>Double Default</option>
+              </select>
+            </div>
+
+            <div class="score-outcome-pill" data-court-pill="${esc(slot.key)}">
+              <span class="badge ${pillCls}">${esc(ev.outcomeLabel || "—")}</span>
+            </div>
+          </div>`;
+      })
+      .join("");
+
+    const seasonResultsHtml = matches
+      .map((m) => {
+        const ev = M.evaluateMatchScore(m, season);
+        const isSelected = m.id === match.id;
+        const bCls =
+          ev.result === "loss" ? "badge-loss" : ev.result === "tie" ? "badge-tie" : ev.result === "win" ? "badge-win" : "badge-muted";
+        const statusLabel =
+          ev.teamScore ||
+          (m.status === "rained_out" ? "Rained Out" : m.status === "completed" ? "Completed" : "Scheduled");
+        return `
+          <div class="match-row score-match-row ${isSelected ? "active-score-match" : ""}" style="padding:11px 13px" data-select-score-match="${esc(m.id)}">
+            <div>
+              <div style="font-weight:800;font-size:0.92rem">vs ${esc(m.opponent)}</div>
+              <div style="font-size:0.78rem;color:var(--ink-500)" class="tabular">
+                ${esc(M.formatMatchDate(m.date))} • ${esc(m.homeAway)}
+                ${ev.courtsRecorded ? ` • Sets ${ev.setsWon}-${ev.setsLost} • Games ${ev.gamesWon}-${ev.gamesLost}` : ""}
+              </div>
+            </div>
+            <span class="badge ${bCls} tabular">${esc(statusLabel)}</span>
+          </div>`;
+      })
+      .join("");
+
+    const playerRowsHtml = summary.playerRecords.length
+      ? summary.playerRecords
+          .map((r) => {
+            const total = r.wins + r.losses;
+            const pct = total ? Math.round((r.wins / total) * 100) : 0;
+            return `
+              <tr>
+                <td>
+                  <div style="font-weight:700">${esc(r.name)}</div>
+                  <span class="badge badge-ntrp">${esc(r.ntrp)}${esc(r.ratingType)}</span>
+                </td>
+                <td class="tabular" style="font-weight:800;color:${r.wins >= r.losses ? "var(--green)" : "var(--red)"}">${r.wins}-${r.losses}</td>
+                <td class="tabular">${pct}%</td>
+                <td class="tabular">${r.singlesW}-${r.singlesL}</td>
+                <td class="tabular">${r.doublesW}-${r.doublesL}</td>
+                <td class="tabular">${r.setsW}-${r.setsL}</td>
+              </tr>`;
+          })
+          .join("")
+      : `<tr><td colspan="6" style="text-align:center;color:var(--ink-500);padding:20px">Enter court scores on any match with a lineup to see individual player W-L records here.</td></tr>`;
+
+    return `
+      <div class="score-kpi-grid">
+        <div class="score-kpi">
+          <div class="score-kpi-label">Team Record (${esc(season.name)})</div>
+          <div class="score-kpi-value tabular">${summary.teamWins}-${summary.teamLosses}${summary.teamTies ? `-${summary.teamTies}` : ""}</div>
+          <div class="score-kpi-sub">${totalTeamMatches ? `${winPct}% win rate` : "No scored matches yet"}</div>
+        </div>
+        <div class="score-kpi">
+          <div class="score-kpi-label">Individual Courts</div>
+          <div class="score-kpi-value tabular">${summary.courtsWon}-${summary.courtsLost}</div>
+          <div class="score-kpi-sub">USTA Tiebreaker #1</div>
+        </div>
+        <div class="score-kpi">
+          <div class="score-kpi-label">Sets Won – Lost</div>
+          <div class="score-kpi-value tabular">${summary.setsWon}-${summary.setsLost}</div>
+          <div class="score-kpi-sub">USTA Tiebreaker #2</div>
+        </div>
+        <div class="score-kpi">
+          <div class="score-kpi-label">Games Won – Lost</div>
+          <div class="score-kpi-value tabular">${summary.gamesWon}-${summary.gamesLost}</div>
+          <div class="score-kpi-sub">USTA Tiebreaker #3</div>
+        </div>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Match Scorecard</h2>
+            <p class="section-sub">
+              ${esc(M.formatMatchDateFull(match.date))} • ${esc(match.homeAway)} • ${fmt.singlesCount}S / ${fmt.doublesCount}D
+              ${match.location ? ` • ${esc(match.location)}` : ""}
+            </p>
+          </div>
+          <div class="btn-row">
+            <select id="scoreMatchSelect" class="select" style="width:auto;min-width:230px" aria-label="Select match scorecard">
+              ${matches
+                .map((m) => {
+                  const ev = M.evaluateMatchScore(m, season);
+                  const tag = ev.teamScore ? ` [${ev.teamScore}]` : "";
+                  return `<option value="${esc(m.id)}" ${m.id === match.id ? "selected" : ""}>${esc(M.formatMatchDate(m.date))} vs ${esc(m.opponent)}${esc(tag)}</option>`;
+                })
+                .join("")}
+            </select>
+            <span id="liveTeamScoreBadge" class="badge ${matchBadgeCls}" style="font-size:0.88rem;padding:6px 12px">
+              ${esc(matchEval.teamScore || "Not Scored")}
+            </span>
+          </div>
+        </div>
+
+        ${
+          !isCap
+            ? `<div class="callout" style="margin-bottom:14px">Viewing scores in read-only mode. Unlock <strong>Captain Mode</strong> in the top bar to enter or edit court scores.</div>`
+            : `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+                   <label for="scoreMatchStatus" style="font-size:0.82rem;font-weight:700;color:var(--ink-700)">Match Status:</label>
+                   <select id="scoreMatchStatus" class="select" style="width:auto;padding:6px 10px;font-size:0.84rem">
+                     <option value="scheduled" ${match.status === "scheduled" ? "selected" : ""}>Scheduled</option>
+                     <option value="completed" ${match.status === "completed" ? "selected" : ""}>Completed</option>
+                     <option value="rained_out" ${match.status === "rained_out" ? "selected" : ""}>Rained Out</option>
+                   </select>
+                   <span style="font-size:0.78rem;color:var(--ink-500)">Enter games (e.g. 6-4, 3-6, 10-7 for a 3rd-set match tiebreak).</span>
+                 </div>
+                 <div class="btn-row">
+                   <button type="button" class="btn btn-sm" data-open-lineup="${esc(match.id)}">🎾 Edit Lineup</button>
+                   <button type="button" class="btn btn-sm" id="btnCopyScorecard">📋 Copy Scorecard</button>
+                   <button type="button" class="btn btn-sm" id="btnClearScorecard">Clear</button>
+                   <button type="button" class="btn btn-volt btn-sm" id="btnSaveScorecard">✓ Save Scorecard</button>
+                 </div>
+               </div>`
+        }
+
+        ${
+          !isCap
+            ? `<div class="btn-row" style="margin-bottom:14px">
+                 <button type="button" class="btn btn-sm" id="btnCopyScorecard">📋 Copy Scorecard</button>
+                 <button type="button" class="btn btn-sm" data-open-lineup="${esc(match.id)}">🎾 View Lineup</button>
+               </div>`
+            : ""
+        }
+
+        <div id="scorecardCourtsContainer">
+          ${courtRowsHtml}
+        </div>
+      </section>
+
+      <div class="grid-2" style="margin-top:18px">
+        <section class="card" style="margin-top:0">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Season Match Results</h2>
+              <p class="section-sub">Click any match to view or enter its court-by-court scorecard.</p>
+            </div>
+          </div>
+          <div style="display:grid;gap:8px">
+            ${seasonResultsHtml}
+          </div>
+        </section>
+
+        <section class="card" style="margin-top:0">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Player Season Records</h2>
+              <p class="section-sub">Individual W-L records calculated from saved court scorecards.</p>
+            </div>
+          </div>
+          <div class="matrix-wrap">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th style="text-align:left">Player</th>
+                  <th>W-L</th>
+                  <th>Win %</th>
+                  <th>Singles</th>
+                  <th>Doubles</th>
+                  <th>Sets</th>
+                </tr>
+              </thead>
+              <tbody>
+                ${playerRowsHtml}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  // ---- Tab 3: Roster ----
+  function renderRosterView() {
+    const matches = getSeasonMatches();
+    const isCap = ui.session.isCaptainUnlocked;
+    const q = ui.rosterSearch.trim().toLowerCase();
+
+    const filtered = store.state.players
+      .filter((p) => {
+        if (q && !p.name.toLowerCase().includes(q) && !String(p.ntrp).includes(q)) return false;
+        if (ui.rosterFilter === "singles") return p.preferredCourt === "Singles" || p.preferredCourt === "Both";
+        if (ui.rosterFilter === "doubles") return p.preferredCourt === "Doubles" || p.preferredCourt === "Both";
+        if (ui.rosterFilter === "captains") return p.isCaptain;
+        return true;
+      })
+      .sort((a, b) => (b.isCaptain ? 1 : 0) - (a.isCaptain ? 1 : 0) || a.name.localeCompare(b.name));
+
+    const cardsHtml = filtered
+      .map((p) => {
+        const stats = M.getPlayerSeasonStats(p.id, matches, store.state.availability);
+        const smsHref = isCap && p.phone ? MSG.buildSmsUri([p.phone], `Hey ${p.name.split(" ")[0]}! `) : "";
+        return `
+          <div class="player-card">
+            <div class="player-card-head">
+              <div>
+                <div class="player-name">
+                  ${esc(p.name)}
+                  ${p.isCaptain ? `<span class="badge badge-captain" style="margin-left:5px">Captain</span>` : ""}
+                </div>
+                <div style="font-size:0.8rem;color:var(--ink-500);margin-top:2px">
+                  Prefers: <strong>${esc(p.preferredCourt || "Both")}</strong>${p.cityState ? ` • ${esc(p.cityState)}` : ""}
+                </div>
+              </div>
+              <span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>
+            </div>
+
+            ${
+              isCap
+                ? `<div style="font-size:0.83rem;color:var(--ink-700)">
+                    <div>📱 ${p.phone ? esc(M.formatPhoneDisplay(p.phone)) : '<span style="color:var(--ink-400)">No phone added</span>'}</div>
+                    ${p.notes ? `<div style="color:var(--ink-500);margin-top:3px">📝 ${esc(p.notes)}</div>` : ""}
+                  </div>`
+                : ""
+            }
+
+            <div class="player-stats-bar tabular">
+              <span>🎾 ${stats.assigned} match${stats.assigned === 1 ? "" : "es"} played</span>
+              <span>✅ ${stats.available} avail</span>
+              <span>❌ ${stats.unavailable} out</span>
+            </div>
+
+            ${
+              isCap
+                ? `<div class="btn-row">
+                    ${smsHref ? `<a class="btn btn-sm btn-primary" href="${esc(smsHref)}">💬 Text</a>` : ""}
+                    <button type="button" class="btn btn-sm" data-edit-player="${esc(p.id)}">Edit</button>
+                  </div>`
+                : ""
+            }
+          </div>`;
+      })
+      .join("");
+
+    return `
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Team Roster (${store.state.players.length})</h2>
+            <p class="section-sub">
+              ${isCap ? "Captain Mode active — phone numbers & editing enabled." : "Unlock Captain Mode to view phone numbers, send texts, or edit players."}
+            </p>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" id="btnCopyRoster">📋 Copy Roster</button>
+            ${
+              isCap
+                ? `<button type="button" class="btn btn-sm btn-primary" id="btnAddPlayer">+ Add Player</button>
+                   <button type="button" class="btn btn-sm" data-goto-sync="roster">🔄 Sync from TennisLink</button>`
+                : ""
+            }
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-bottom:14px;justify-content:space-between">
+          <input id="rosterSearchInput" class="input" style="max-width:300px" type="search" placeholder="Search player name or NTRP..." value="${esc(ui.rosterSearch)}" />
+          <div class="segmented">
+            <button type="button" class="seg-btn ${ui.rosterFilter === "all" ? "active" : ""}" data-rfilter="all">All</button>
+            <button type="button" class="seg-btn ${ui.rosterFilter === "singles" ? "active" : ""}" data-rfilter="singles">Singles</button>
+            <button type="button" class="seg-btn ${ui.rosterFilter === "doubles" ? "active" : ""}" data-rfilter="doubles">Doubles</button>
+            <button type="button" class="seg-btn ${ui.rosterFilter === "captains" ? "active" : ""}" data-rfilter="captains">Captains</button>
+          </div>
+        </div>
+
+        <div class="roster-grid">
+          ${cardsHtml || `<div class="callout">No players match your filter.</div>`}
+        </div>
+      </section>
+    `;
+  }
+
+  // ---- Tab 4: Messaging Hub ----
+  function renderMessagingView() {
+    const isCap = ui.session.isCaptainUnlocked;
+    if (!isCap) {
+      return `
+        <section class="card" style="text-align:center;padding:42px 20px">
+          <div style="font-size:2rem;margin-bottom:8px">🔒</div>
+          <h2 class="section-title">Captain Messaging Hub</h2>
+          <p class="section-sub" style="max-width:480px;margin:8px auto 18px">
+            Player phone numbers and opposing captain contacts are kept private to captains. Unlock Captain Mode to compose texts for the team, lineup players, and opposing captains.
+          </p>
+          <button type="button" class="btn btn-primary" id="btnUnlockFromMsg">Unlock Captain Mode</button>
+        </section>`;
+    }
+
+    ensureSelectedMatches();
+    const season = getActiveSeason();
+    const matches = getSeasonMatches();
+    const match = matches.find((m) => m.id === ui.msgMatchId) || null;
+
+    const tplData = MSG.buildTemplate({
+      audience: ui.msgAudience,
+      templateId: ui.msgTemplateId,
+      team: store.state.team,
+      season,
+      match,
+      upcomingMatches: getUpcomingMatches(),
+      players: store.state.players,
+      availability: store.state.availability,
+      shareUrl: getShareUrl(),
+      singlePlayerId: ui.msgSinglePlayerId
+    });
+
+    const activeRecipients = tplData.recipients.filter((r) => !ui.msgExcludedIds.has(r.id));
+    const phones = activeRecipients.map((r) => r.phone).filter(Boolean);
+    const smsHref = MSG.buildSmsUri(phones, ui.msgBody);
+
+    const templatesByAudience = {
+      team: [
+        { id: "availability", label: "📅 Availability Check-In" },
+        { id: "reminder",     label: "⏰ Match Day Reminder" },
+        { id: "rain",         label: "🌧️ Weather / Rain Update" },
+        { id: "custom",       label: "✏️ Custom Team Text" }
+      ],
+      players: [
+        { id: "lineup",  label: "🎾 Official Match Lineup" },
+        { id: "confirm", label: "✅ Confirm Lineup" },
+        { id: "sub",     label: "🙋 Request a Sub" },
+        { id: "single",  label: "👤 Direct Player Text" }
+      ],
+      opposing: [
+        { id: "opp_confirm", label: "🤝 Pre-Match Confirmation" },
+        { id: "opp_lineup",  label: "📋 Exchange Lineups" },
+        { id: "opp_rain",    label: "🌧️ Weather / Rain Check" },
+        { id: "opp_thanks",  label: "🏆 Post-Match Thanks" }
+      ]
+    };
+
+    return `
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Captain Messaging Hub</h2>
+            <p class="section-sub">One-click copy-paste templates &amp; native SMS links (no paid SMS service needed).</p>
+          </div>
+          <div class="segmented">
+            <button type="button" class="seg-btn ${ui.msgAudience === "team" ? "active" : ""}" data-msg-aud="team">👥 Whole Team</button>
+            <button type="button" class="seg-btn ${ui.msgAudience === "players" ? "active" : ""}" data-msg-aud="players">🎾 Lineup &amp; Players</button>
+            <button type="button" class="seg-btn ${ui.msgAudience === "opposing" ? "active" : ""}" data-msg-aud="opposing">🤝 Opposing Captain</button>
+          </div>
+        </div>
+
+        <div class="form-grid" style="margin-bottom:10px">
+          <div class="form-field">
+            <label for="msgMatchSelect">Match Context</label>
+            <select id="msgMatchSelect" class="select">
+              ${matches
+                .map(
+                  (m) =>
+                    `<option value="${esc(m.id)}" ${m.id === ui.msgMatchId ? "selected" : ""}>${esc(M.formatMatchDate(m.date))} vs ${esc(m.opponent)} (${m.homeAway})</option>`
+                )
+                .join("")}
+            </select>
+          </div>
+
+          ${
+            ui.msgAudience === "players" && ui.msgTemplateId === "single"
+              ? `<div class="form-field">
+                  <label for="msgSinglePlayerSelect">Recipient Player</label>
+                  <select id="msgSinglePlayerSelect" class="select">
+                    ${store.state.players
+                      .slice()
+                      .sort((a, b) => a.name.localeCompare(b.name))
+                      .map(
+                        (p) =>
+                          `<option value="${esc(p.id)}" ${p.id === ui.msgSinglePlayerId ? "selected" : ""}>${esc(p.name)} (${p.phone ? M.formatPhoneDisplay(p.phone) : "no phone"})</option>`
+                      )
+                      .join("")}
+                  </select>
+                </div>`
+              : ui.msgAudience === "opposing" && match
+              ? `<div class="form-field">
+                  <label>Opposing Captain Contact (${esc(match.opponent)})</label>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                    <input id="oppCapNameInline" class="input" placeholder="Captain Name" value="${esc(match.opposingCaptainName || "")}" />
+                    <input id="oppCapPhoneInline" class="input" placeholder="(555) 000-0000" value="${esc(match.opposingCaptainPhone || "")}" />
+                  </div>
+                </div>`
+              : `<div class="form-field">
+                  <label>Selected Recipients</label>
+                  <div class="callout" style="padding:9px 12px">${activeRecipients.length} recipient${activeRecipients.length === 1 ? "" : "s"} (${phones.length} with phone numbers)</div>
+                </div>`
+          }
+        </div>
+
+        <div class="template-pills">
+          ${templatesByAudience[ui.msgAudience]
+            .map(
+              (t) =>
+                `<button type="button" class="btn btn-sm ${ui.msgTemplateId === t.id ? "btn-primary" : ""}" data-msg-tpl="${esc(t.id)}">${t.label}</button>`
+            )
+            .join("")}
+        </div>
+
+        ${
+          tplData.recipients.length && ui.msgAudience !== "opposing"
+            ? `<div>
+                <div style="font-size:0.8rem;font-weight:700;color:var(--ink-700)">Recipients (click to include/exclude):</div>
+                <div class="recipient-chips">
+                  ${tplData.recipients
+                    .map((r) => {
+                      const included = !ui.msgExcludedIds.has(r.id);
+                      return `<button type="button" class="recipient-chip ${included ? "selected" : ""}" data-toggle-recip="${esc(r.id)}">
+                        <span>${included ? "✓" : "+"}</span>
+                        <span>${esc(r.name)}</span>
+                        ${r.phone ? "" : `<span style="color:var(--clay)">(no #)</span>`}
+                      </button>`;
+                    })
+                    .join("")}
+                </div>
+              </div>`
+            : ""
+        }
+
+        <div class="form-field full">
+          <label for="msgComposerBody">Message Text (editable before sending or copying)</label>
+          <textarea id="msgComposerBody" class="textarea" rows="8">${esc(ui.msgBody)}</textarea>
+        </div>
+
+        <div class="btn-row" style="margin-top:14px;justify-content:space-between">
+          <div class="btn-row">
+            <button type="button" class="btn btn-volt" id="btnCopyMessage">📋 Copy Message</button>
+            <button type="button" class="btn" id="btnCopyPhones">📱 Copy Phone Numbers (${phones.length})</button>
+            <a id="btnOpenSms" class="btn btn-primary" href="${esc(smsHref)}">💬 Open in Messages App</a>
+          </div>
+          <span style="font-size:0.8rem;color:var(--ink-500)" id="msgCharCount">${ui.msgBody.length} chars</span>
+        </div>
+      </section>
+    `;
+  }
+
+  // ---- Tab 5: TennisLink Sync & Settings ----
+  function renderSyncView() {
+    const season = getActiveSeason();
+    const isCap = ui.session.isCaptainUnlocked;
+    const fbCfg = store.getSavedFirebaseConfig();
+
+    let previewHtml = "";
+    if (ui.syncPreview) {
+      if (ui.syncPreview.warnings && ui.syncPreview.warnings.length) {
+        previewHtml += `<div class="callout callout-warn" style="margin-top:12px">${ui.syncPreview.warnings.map(esc).join("<br/>")}</div>`;
+      }
+      if (ui.syncSubTab === "schedule" && ui.syncPreview.matches && ui.syncPreview.matches.length) {
+        const rows = ui.syncPreview.matches
+          .map(
+            (m) => `
+            <tr>
+              <td class="tabular">${esc(m.date || "TBD")}</td>
+              <td class="tabular"><strong>${esc(M.formatWarmupTime12h(m.time))}</strong> <span style="font-size:0.75rem;color:var(--ink-500)">(${esc(M.formatTime12h(m.time))} match)</span></td>
+              <td>${esc(m.homeAway)}</td>
+              <td><strong>${esc(m.opponent)}</strong></td>
+              <td>${esc(m.location)}</td>
+              <td>${esc(m.opposingCaptainName || "")}${m.opposingCaptainPhone ? ` <span style="font-size:0.75rem;color:var(--ink-500)">(${esc(m.opposingCaptainPhone)})</span>` : ""}</td>
+            </tr>`
+          )
+          .join("");
+        const existingCount = getSeasonMatches().length;
+        previewHtml += `
+          <div style="margin-top:14px">
+            <div class="callout callout-warn" style="margin-bottom:10px">
+              Ready to replace the current <strong>${esc(season.name)}</strong> schedule (${existingCount} existing) with <strong>${ui.syncPreview.matches.length} match${ui.syncPreview.matches.length === 1 ? "" : "es"}</strong> (${season.singlesCount}S / ${season.doublesCount}D). Existing matches in this season will be removed.
+            </div>
+            <div class="matrix-wrap">
+              <table class="matrix-table">
+                <thead><tr><th>Date</th><th>Warm-up (Match)</th><th>Site</th><th>Opponent</th><th>Facility</th><th>Opp Captain</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+            <div class="btn-row" style="margin-top:12px">
+              <button type="button" class="btn btn-primary" id="btnConfirmImportSchedule">✓ Replace ${esc(season.name)} Schedule</button>
+              <button type="button" class="btn" id="btnClearPreview">Cancel Preview</button>
+            </div>
+          </div>`;
+      }
+      if (ui.syncSubTab === "roster" && ui.syncPreview.players && ui.syncPreview.players.length) {
+        const rows = ui.syncPreview.players
+          .map(
+            (p) => `
+            <tr>
+              <td><strong>${esc(p.name)}</strong></td>
+              <td><span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span></td>
+              <td>${esc(p.cityState)}</td>
+              <td>${esc(p.phone)}</td>
+            </tr>`
+          )
+          .join("");
+        previewHtml += `
+          <div style="margin-top:14px">
+            <div class="callout callout-warn" style="margin-bottom:10px">
+              Ready to replace your current roster (${store.state.players.length} existing) with <strong>${ui.syncPreview.players.length} player${ui.syncPreview.players.length === 1 ? "" : "s"}</strong>. All existing roster players will be removed.
+            </div>
+            <div class="matrix-wrap">
+              <table class="matrix-table">
+                <thead><tr><th>Player</th><th>NTRP</th><th>City/State</th><th>Phone</th></tr></thead>
+                <tbody>${rows}</tbody>
+              </table>
+            </div>
+            <div class="btn-row" style="margin-top:12px">
+              <button type="button" class="btn btn-primary" id="btnConfirmImportRoster">✓ Replace Existing Roster</button>
+              <button type="button" class="btn" id="btnClearPreview">Cancel Preview</button>
+            </div>
+          </div>`;
+      }
+    }
+
+    return `
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">USTA TennisLink Import</h2>
+            <p class="section-sub">Upload a TennisLink "Send to Excel" spreadsheet (.xls/.csv/.tsv) or paste copied table rows below. You can also add or edit matches and players manually from their tabs.</p>
+          </div>
+        </div>
+
+        <div class="segmented" style="margin-bottom:14px">
+          <button type="button" class="seg-btn ${ui.syncSubTab === "schedule" ? "active" : ""}" data-sync-sub="schedule">📅 Import Match Schedule</button>
+          <button type="button" class="seg-btn ${ui.syncSubTab === "roster" ? "active" : ""}" data-sync-sub="roster">👥 Import Team Roster</button>
+        </div>
+
+        ${
+          !isCap
+            ? `<div class="callout callout-warn" style="margin-bottom:14px">Unlock <strong>Captain Mode</strong> in the top bar to save imported TennisLink data.</div>`
+            : ""
+        }
+
+        <div class="form-grid">
+          <div class="form-field full">
+            <label for="tlFileInput">Option A — Upload TennisLink "Send to Excel" file (.xls, .csv, .tsv, .html)</label>
+            <input id="tlFileInput" type="file" accept=".xls,.csv,.tsv,.txt,.html,.htm" class="input" />
+          </div>
+          <div class="form-field full">
+            <label for="tlPasteArea">
+              Option B — Paste copied ${ui.syncSubTab === "schedule" ? "Match Schedule table" : "Player Roster table"} from Excel or TennisLink
+            </label>
+            <textarea id="tlPasteArea" class="textarea" placeholder="${
+              ui.syncSubTab === "schedule"
+                ? "Copy your Match Schedule rows from Excel or TennisLink and paste here..."
+                : "Copy your Player Roster rows from Excel or TennisLink and paste here..."
+            }">${esc(ui.syncPasteText)}</textarea>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:12px">
+          <button type="button" class="btn btn-volt" id="btnParseTennisLink">🔍 Preview Import</button>
+          <button type="button" class="btn btn-sm" id="btnLoadSamplePaste">Load Sample TennisLink Data</button>
+        </div>
+
+        ${previewHtml}
+      </section>
+
+      <div class="grid-2" style="margin-top:18px">
+        <section class="card" style="margin-top:0">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Seasons &amp; Lineup Formats</h2>
+              <p class="section-sub">Winter defaults to <strong>1S / 4D</strong>; Spring, Summer &amp; Fall default to <strong>2S / 3D</strong>.</p>
+            </div>
+            ${isCap ? `<button type="button" class="btn btn-sm btn-primary" id="btnAddSeason">+ New Season</button>` : ""}
+          </div>
+
+          <div style="display:grid;gap:10px">
+            ${store.state.seasons
+              .map(
+                (s) => `
+                <div class="match-row" style="padding:11px 13px">
+                  <div>
+                    <div style="font-weight:800">${esc(s.name)} ${s.id === season.id ? '<span class="badge badge-win">Active</span>' : ""}</div>
+                    <div style="font-size:0.8rem;color:var(--ink-500)">
+                      ${s.singlesCount} Singles / ${s.doublesCount} Doubles (${M.getTotalSpots(s.singlesCount, s.doublesCount)} spots)
+                      ${s.flight ? ` • ${esc(s.flight)}` : ""}
+                    </div>
+                  </div>
+                  <div class="btn-row">
+                    ${s.id !== season.id ? `<button type="button" class="btn btn-sm" data-switch-season="${esc(s.id)}">Switch</button>` : ""}
+                    ${isCap ? `<button type="button" class="btn btn-sm" data-edit-season="${esc(s.id)}">Edit</button>` : ""}
+                  </div>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </section>
+
+        <section class="card" style="margin-top:0">
+          <div class="section-head">
+            <div>
+              <h2 class="section-title">Team Settings &amp; Access</h2>
+              <p class="section-sub">Share link, Captain PIN, and local backups.</p>
+            </div>
+          </div>
+
+          <form id="teamSettingsForm" class="form-grid">
+            <div class="form-field full">
+              <label for="cfgTeamName">Team Name</label>
+              <input id="cfgTeamName" class="input" value="${esc(store.state.team.name)}" ${isCap ? "" : "disabled"} />
+            </div>
+            <div class="form-field full">
+              <label for="cfgHomeFacility">Home Facility</label>
+              <input id="cfgHomeFacility" class="input" value="${esc(store.state.team.homeFacility || "")}" ${isCap ? "" : "disabled"} />
+            </div>
+            ${
+              isCap
+                ? `<div class="form-field full btn-row">
+                    <button type="submit" class="btn btn-primary btn-sm">Save Team Info</button>
+                    <button type="button" class="btn btn-sm" id="btnChangePin">🔑 Change Captain PIN</button>
+                  </div>`
+                : ""
+            }
+          </form>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
+
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" id="btnCopyShareLink2">🔗 Copy Shareable Link</button>
+            <button type="button" class="btn btn-sm" id="btnExportBackup">⬇️ Export JSON Backup</button>
+            <label class="btn btn-sm" style="cursor:pointer">
+              ⬆️ Restore JSON
+              <input id="importBackupInput" type="file" accept=".json" style="display:none" />
+            </label>
+            <button type="button" class="btn btn-sm btn-danger" id="btnResetDemo">Reset Demo Data</button>
+          </div>
+        </section>
+      </div>
+
+      <section class="card">
+        <div class="section-head">
+          <div>
+            <h2 class="section-title">Free Cloud Hosting &amp; Live Sync (Firebase Spark — $0/mo)</h2>
+            <p class="section-sub">
+              Status: <strong>${store.mode === "firebase" ? "Connected to Firebase Live" : "Local Demo Mode (saved in this browser)"}</strong>
+              ${store.firebaseError ? ` — <span style="color:var(--red)">${esc(store.firebaseError)}</span>` : ""}
+            </p>
+          </div>
+        </div>
+
+        <form id="firebaseConfigForm" class="form-grid">
+          <div class="form-field">
+            <label for="fbTeamId">Team Share ID (URL slug)</label>
+            <input id="fbTeamId" class="input" value="${esc(store.state.team.id || "my-usta-team")}" placeholder="austin-40-hardcourt" />
+          </div>
+          <div class="form-field">
+            <label for="fbProjectId">Firebase Project ID</label>
+            <input id="fbProjectId" class="input" value="${esc(fbCfg ? fbCfg.projectId : "")}" placeholder="my-tennis-team-123" />
+          </div>
+          <div class="form-field">
+            <label for="fbApiKey">apiKey</label>
+            <input id="fbApiKey" class="input" value="${esc(fbCfg ? fbCfg.apiKey : "")}" placeholder="AIza..." />
+          </div>
+          <div class="form-field">
+            <label for="fbAuthDomain">authDomain</label>
+            <input id="fbAuthDomain" class="input" value="${esc(fbCfg ? fbCfg.authDomain : "")}" placeholder="my-tennis-team-123.firebaseapp.com" />
+          </div>
+          <div class="form-field full">
+            <label for="fbAppId">appId</label>
+            <input id="fbAppId" class="input" value="${esc(fbCfg ? fbCfg.appId : "")}" placeholder="1:123456789:web:abcdef" />
+          </div>
+          <div class="form-field full btn-row">
+            <button type="submit" class="btn btn-primary btn-sm">☁️ Save &amp; Connect Firebase</button>
+            ${
+              store.mode === "firebase"
+                ? `<button type="button" class="btn btn-sm btn-danger" id="btnDisconnectFb">Switch Back to Local Demo</button>`
+                : ""
+            }
+          </div>
+        </form>
+
+        <details style="margin-top:14px">
+          <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:var(--court-blue)">
+            How to deploy free on Firebase Spark ($0, no credit card)
+          </summary>
+          <ol style="font-size:0.84rem;color:var(--ink-700);line-height:1.65;padding-left:20px;margin:10px 0 0">
+            <li>Create a free Firebase project at <strong>console.firebase.google.com</strong> (Spark plan — no billing required).</li>
+            <li>Enable <strong>Authentication → Anonymous</strong> and <strong>Cloud Firestore</strong> (Production mode).</li>
+            <li>Register a Web App, copy the config values into <code>public/js/firebase-config.js</code> (or paste them above).</li>
+            <li>From this project folder (once Node.js is installed), deploy rules and hosting with:<br/>
+              <code>npx -y firebase-tools@latest login</code><br/>
+              <code>npx -y firebase-tools@latest deploy --only firestore:rules,hosting</code>
+            </li>
+          </ol>
+        </details>
+      </section>
+    `;
+  }
+
+  // ---- Modals for Editing Matches, Players, Seasons, Availability ----
+  function openAvailabilityDialog(matchId, playerId) {
+    const match = store.state.matches.find((m) => m.id === matchId);
+    const player = store.state.players.find((p) => p.id === playerId);
+    if (!match || !player) return;
+    const current = store.state.availability[`${matchId}_${playerId}`] || { status: "pending", note: "" };
+
+    openDialog(
+      `${player.name} — ${M.formatMatchDate(match.date)}`,
+      `<p class="section-sub" style="margin:0 0 14px">vs ${esc(match.opponent)} (${esc(match.homeAway)}) • ${esc(M.formatTime12h(match.time))}</p>
+       <form id="availForm" class="form-grid">
+         <div class="form-field full">
+           <label>Availability Status</label>
+           <div class="btn-row">
+             <label class="recipient-chip ${current.status === "available" ? "selected" : ""}">
+               <input type="radio" name="availStatus" value="available" ${current.status === "available" ? "checked" : ""} /> ✓ Available
+             </label>
+             <label class="recipient-chip ${current.status === "maybe" ? "selected" : ""}">
+               <input type="radio" name="availStatus" value="maybe" ${current.status === "maybe" ? "checked" : ""} /> ? Maybe
+             </label>
+             <label class="recipient-chip ${current.status === "unavailable" ? "selected" : ""}">
+               <input type="radio" name="availStatus" value="unavailable" ${current.status === "unavailable" ? "checked" : ""} /> ✕ Unavailable
+             </label>
+             <label class="recipient-chip ${current.status === "pending" ? "selected" : ""}">
+               <input type="radio" name="availStatus" value="pending" ${current.status === "pending" ? "checked" : ""} /> — Clear
+             </label>
+           </div>
+         </div>
+         <div class="form-field full">
+           <label for="availNoteInput">Optional Note (e.g., "Prefer doubles", "Can sub", "Out of town")</label>
+           <input id="availNoteInput" class="input" maxlength="160" value="${esc(current.note || "")}" placeholder="Optional note for captain..." />
+         </div>
+         <div class="form-field full btn-row" style="justify-content:flex-end">
+           <button type="button" class="btn" data-close-dlg>Cancel</button>
+           <button type="submit" class="btn btn-primary">Save Availability</button>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        body.querySelectorAll('input[name="availStatus"]').forEach((r) => {
+          r.addEventListener("change", () => {
+            body.querySelectorAll(".recipient-chip").forEach((c) => c.classList.remove("selected"));
+            r.closest(".recipient-chip").classList.add("selected");
+          });
+        });
+        body.querySelector("#availForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const chosen = body.querySelector('input[name="availStatus"]:checked');
+          const status = chosen ? chosen.value : "available";
+          const note = body.querySelector("#availNoteInput").value.trim();
+          await store.setAvailability(matchId, playerId, status, note);
+          closeDialog();
+          showToast(`Updated ${player.name}'s availability`);
+        });
+      }
+    );
+  }
+
+  function openMatchModal(matchId) {
+    const season = getActiveSeason();
+    const existing = matchId ? store.state.matches.find((m) => m.id === matchId) : null;
+    const m = existing || {
+      id: M.uid("m"),
+      seasonId: season.id,
+      matchNumber: "",
+      date: "",
+      time: "13:00",
+      opponent: "",
+      homeAway: "Home",
+      location: store.state.team.homeFacility || "",
+      address: "",
+      opposingCaptainName: "",
+      opposingCaptainPhone: "",
+      status: "scheduled",
+      teamScore: "",
+      notes: "",
+      lineup: {}
+    };
+
+    openDialog(
+      existing ? "Edit Match" : "Add Match",
+      `<form id="matchForm" class="form-grid">
+         <div class="form-field">
+           <label for="mDate">Date</label>
+           <input id="mDate" class="input" type="date" value="${esc(m.date)}" required />
+         </div>
+         <div class="form-field">
+           <label for="mTime">Time</label>
+           <input id="mTime" class="input" type="time" value="${esc(m.time || "13:00")}" required />
+         </div>
+         <div class="form-field full">
+           <label for="mOpp">Opponent Team Name</label>
+           <input id="mOpp" class="input" value="${esc(m.opponent)}" placeholder="e.g., Barton Creek Aces" required />
+         </div>
+         <div class="form-field">
+           <label for="mHA">Home / Away</label>
+           <select id="mHA" class="select">
+             <option value="Home" ${m.homeAway === "Home" ? "selected" : ""}>Home</option>
+             <option value="Away" ${m.homeAway === "Away" ? "selected" : ""}>Away</option>
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="mNum">TennisLink Match # (optional)</label>
+           <input id="mNum" class="input" value="${esc(m.matchNumber || "")}" placeholder="1004829" />
+         </div>
+         <div class="form-field full">
+           <label for="mLoc">Facility / Tennis Center</label>
+           <input id="mLoc" class="input" value="${esc(m.location || "")}" placeholder="South Austin Tennis Center" />
+         </div>
+         <div class="form-field full">
+           <label for="mAddr">Facility Address (optional)</label>
+           <input id="mAddr" class="input" value="${esc(m.address || "")}" placeholder="1000 Cumberland Rd" />
+         </div>
+         <div class="form-field">
+           <label for="mOppCap">Opposing Captain Name</label>
+           <input id="mOppCap" class="input" value="${esc(m.opposingCaptainName || "")}" placeholder="Captain name" />
+         </div>
+         <div class="form-field">
+           <label for="mOppPhone">Opposing Captain Phone</label>
+           <input id="mOppPhone" class="input" value="${esc(m.opposingCaptainPhone || "")}" placeholder="(555) 000-0000" />
+         </div>
+         <div class="form-field">
+           <label for="mStatus">Status</label>
+           <select id="mStatus" class="select">
+             <option value="scheduled" ${m.status === "scheduled" ? "selected" : ""}>Scheduled</option>
+             <option value="completed" ${m.status === "completed" ? "selected" : ""}>Completed</option>
+             <option value="rained_out" ${m.status === "rained_out" ? "selected" : ""}>Rained Out / TBD</option>
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="mScore">Team Score (optional)</label>
+           <input id="mScore" class="input" value="${esc(m.teamScore || "")}" placeholder="W 4-1" />
+         </div>
+         <div class="form-field full">
+           <label for="mNotes">Match Notes (warm-up, court fees, balls)</label>
+           <textarea id="mNotes" class="textarea" rows="3">${esc(m.notes || "")}</textarea>
+         </div>
+         <div class="form-field full btn-row" style="justify-content:space-between">
+           <div>${existing ? `<button type="button" class="btn btn-danger btn-sm" id="btnDelMatch">Delete Match</button>` : ""}</div>
+           <div class="btn-row">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="submit" class="btn btn-primary">Save Match</button>
+           </div>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const delBtn = body.querySelector("#btnDelMatch");
+        if (delBtn) {
+          delBtn.addEventListener("click", async () => {
+            if (!global.confirm(`Delete match vs ${m.opponent}?`)) return;
+            await store.deleteMatch(m.id);
+            closeDialog();
+            showToast("Match deleted");
+          });
+        }
+        body.querySelector("#matchForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          await store.upsertMatch({
+            ...m,
+            date: body.querySelector("#mDate").value,
+            time: body.querySelector("#mTime").value,
+            opponent: body.querySelector("#mOpp").value.trim(),
+            homeAway: body.querySelector("#mHA").value,
+            matchNumber: body.querySelector("#mNum").value.trim(),
+            location: body.querySelector("#mLoc").value.trim(),
+            address: body.querySelector("#mAddr").value.trim(),
+            opposingCaptainName: body.querySelector("#mOppCap").value.trim(),
+            opposingCaptainPhone: body.querySelector("#mOppPhone").value.trim(),
+            status: body.querySelector("#mStatus").value,
+            teamScore: body.querySelector("#mScore").value.trim(),
+            notes: body.querySelector("#mNotes").value.trim()
+          });
+          closeDialog();
+          showToast(existing ? "Match updated" : "Match added");
+        });
+      }
+    );
+  }
+
+  function openPlayerModal(playerId) {
+    const existing = playerId ? store.state.players.find((p) => p.id === playerId) : null;
+    const p = existing || {
+      id: M.uid("p"),
+      name: "",
+      ntrp: "4.0",
+      ratingType: "C",
+      preferredCourt: "Both",
+      isCaptain: false,
+      active: true,
+      cityState: "",
+      phone: "",
+      email: "",
+      notes: ""
+    };
+
+    openDialog(
+      existing ? "Edit Player" : "Add Player",
+      `<form id="playerForm" class="form-grid">
+         <div class="form-field full">
+           <label for="pName">Full Name</label>
+           <input id="pName" class="input" value="${esc(p.name)}" required />
+         </div>
+         <div class="form-field">
+           <label for="pNtrp">NTRP Level</label>
+           <select id="pNtrp" class="select">
+             ${["2.5", "3.0", "3.5", "4.0", "4.5", "5.0", "5.5"]
+               .map((lvl) => `<option value="${lvl}" ${p.ntrp === lvl ? "selected" : ""}>${lvl}</option>`)
+               .join("")}
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="pType">Rating Type</label>
+           <select id="pType" class="select">
+             ${[
+               ["C", "C — Computer"],
+               ["S", "S — Self"],
+               ["A", "A — Appeal"],
+               ["M", "M — Mixed"],
+               ["T", "T — Tournament"],
+               ["B", "B — Benchmark"]
+             ]
+               .map(([code, lbl]) => `<option value="${code}" ${p.ratingType === code ? "selected" : ""}>${lbl}</option>`)
+               .join("")}
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="pPref">Preferred Court</label>
+           <select id="pPref" class="select">
+             ${["Both", "Singles", "Doubles"]
+               .map((c) => `<option value="${c}" ${p.preferredCourt === c ? "selected" : ""}>${c}</option>`)
+               .join("")}
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="pPhone">Mobile Phone (Captain-only)</label>
+           <input id="pPhone" class="input" value="${esc(p.phone || "")}" placeholder="(555) 123-4567" />
+         </div>
+         <div class="form-field">
+           <label for="pCity">City, State</label>
+           <input id="pCity" class="input" value="${esc(p.cityState || "")}" placeholder="Austin, TX" />
+         </div>
+         <div class="form-field" style="justify-content:center">
+           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:18px">
+             <input id="pIsCap" type="checkbox" ${p.isCaptain ? "checked" : ""} /> Captain / Co-Captain
+           </label>
+         </div>
+         <div class="form-field full">
+           <label for="pNotes">Captain Notes (private)</label>
+           <input id="pNotes" class="input" value="${esc(p.notes || "")}" placeholder="e.g., Prefers ad side, pairs well with..." />
+         </div>
+         <div class="form-field full btn-row" style="justify-content:space-between">
+           <div>${existing ? `<button type="button" class="btn btn-danger btn-sm" id="btnDelPlayer">Remove Player</button>` : ""}</div>
+           <div class="btn-row">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="submit" class="btn btn-primary">Save Player</button>
+           </div>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const delBtn = body.querySelector("#btnDelPlayer");
+        if (delBtn) {
+          delBtn.addEventListener("click", async () => {
+            if (!global.confirm(`Remove ${p.name} from the roster?`)) return;
+            await store.deletePlayer(p.id);
+            closeDialog();
+            showToast("Player removed");
+          });
+        }
+        body.querySelector("#playerForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          await store.upsertPlayer({
+            ...p,
+            name: body.querySelector("#pName").value.trim(),
+            ntrp: body.querySelector("#pNtrp").value,
+            ratingType: body.querySelector("#pType").value,
+            preferredCourt: body.querySelector("#pPref").value,
+            phone: body.querySelector("#pPhone").value.trim(),
+            cityState: body.querySelector("#pCity").value.trim(),
+            isCaptain: body.querySelector("#pIsCap").checked,
+            notes: body.querySelector("#pNotes").value.trim()
+          });
+          closeDialog();
+          showToast(existing ? "Player updated" : "Player added");
+        });
+      }
+    );
+  }
+
+  function openSeasonModal(seasonId) {
+    const existing = seasonId ? store.state.seasons.find((s) => s.id === seasonId) : null;
+    const s = existing || {
+      id: M.uid("season"),
+      name: "",
+      seasonType: "winter",
+      singlesCount: 1,
+      doublesCount: 4,
+      teamNumber: "",
+      flight: ""
+    };
+
+    openDialog(
+      existing ? "Edit Season" : "Create New Season",
+      `<form id="seasonForm" class="form-grid">
+         <div class="form-field full">
+           <label for="sName">Season Name</label>
+           <input id="sName" class="input" value="${esc(s.name)}" placeholder="e.g., Fall 2027" required />
+         </div>
+         <div class="form-field full">
+           <label for="sType">Season Type (auto-sets USTA format)</label>
+           <select id="sType" class="select">
+             ${Object.entries(M.SEASON_PRESETS)
+               .map(([k, v]) => `<option value="${k}" ${s.seasonType === k ? "selected" : ""}>${esc(v.label)}</option>`)
+               .join("")}
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="sSingles">Singles Courts</label>
+           <input id="sSingles" class="input" type="number" min="0" max="5" value="${s.singlesCount}" required />
+         </div>
+         <div class="form-field">
+           <label for="sDoubles">Doubles Courts</label>
+           <input id="sDoubles" class="input" type="number" min="0" max="5" value="${s.doublesCount}" required />
+         </div>
+         <div class="form-field">
+           <label for="sFlight">Flight / Division</label>
+           <input id="sFlight" class="input" value="${esc(s.flight || "")}" placeholder="Adult 18+ 4.0 Flight A" />
+         </div>
+         <div class="form-field">
+           <label for="sTeamNum">TennisLink Team #</label>
+           <input id="sTeamNum" class="input" value="${esc(s.teamNumber || "")}" placeholder="8042193841" />
+         </div>
+         <div class="form-field full btn-row" style="justify-content:flex-end">
+           <button type="button" class="btn" data-close-dlg>Cancel</button>
+           <button type="submit" class="btn btn-primary">Save Season</button>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const typeSel = body.querySelector("#sType");
+        const sIn = body.querySelector("#sSingles");
+        const dIn = body.querySelector("#sDoubles");
+        typeSel.addEventListener("change", () => {
+          const preset = M.SEASON_PRESETS[typeSel.value];
+          if (preset && typeSel.value !== "custom") {
+            sIn.value = preset.singlesCount;
+            dIn.value = preset.doublesCount;
+          }
+        });
+        body.querySelector("#seasonForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const saved = {
+            ...s,
+            name: body.querySelector("#sName").value.trim(),
+            seasonType: typeSel.value,
+            singlesCount: parseInt(sIn.value, 10) || 0,
+            doublesCount: parseInt(dIn.value, 10) || 0,
+            flight: body.querySelector("#sFlight").value.trim(),
+            teamNumber: body.querySelector("#sTeamNum").value.trim()
+          };
+          await store.upsertSeason(saved);
+          if (!existing) {
+            await store.updateTeam({ activeSeasonId: saved.id });
+          }
+          closeDialog();
+          showToast(existing ? "Season updated" : `Created ${saved.name}`);
+        });
+      }
+    );
+  }
+
+  function openFormatOverrideModal(match) {
+    const season = getActiveSeason();
+    const cur = M.getMatchFormat(match, season);
+    openDialog(
+      "Match Lineup Format Override",
+      `<p class="section-sub" style="margin:0 0 14px">Season default for <strong>${esc(season.name)}</strong> is <strong>${season.singlesCount}S / ${season.doublesCount}D</strong>. Override for this match only:</p>
+       <form id="fmtForm" class="form-grid">
+         <div class="form-field">
+           <label for="fSingles">Singles Courts</label>
+           <input id="fSingles" class="input" type="number" min="0" max="5" value="${cur.singlesCount}" />
+         </div>
+         <div class="form-field">
+           <label for="fDoubles">Doubles Courts</label>
+           <input id="fDoubles" class="input" type="number" min="0" max="5" value="${cur.doublesCount}" />
+         </div>
+         <div class="form-field full btn-row" style="justify-content:space-between">
+           <button type="button" class="btn btn-sm" id="btnUseDefault">Use Season Default</button>
+           <div class="btn-row">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="submit" class="btn btn-primary">Apply Format</button>
+           </div>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        body.querySelector("#btnUseDefault").addEventListener("click", async () => {
+          await store.upsertMatch({ ...match, formatOverride: null });
+          closeDialog();
+          showToast("Reverted to season default format");
+        });
+        body.querySelector("#fmtForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const singlesCount = parseInt(body.querySelector("#fSingles").value, 10) || 0;
+          const doublesCount = parseInt(body.querySelector("#fDoubles").value, 10) || 0;
+          await store.upsertMatch({ ...match, formatOverride: { singlesCount, doublesCount } });
+          closeDialog();
+          showToast(`Match format set to ${singlesCount}S / ${doublesCount}D`);
+        });
+      }
+    );
+  }
+
+  // ---- Main Render & Event Wiring ----
+  function renderMain() {
+    const main = document.getElementById("mainContent");
+    if (ui.activeTab === "schedule") main.innerHTML = renderScheduleView();
+    else if (ui.activeTab === "lineup") main.innerHTML = renderLineupView();
+    else if (ui.activeTab === "scores") main.innerHTML = renderScoresView();
+    else if (ui.activeTab === "roster") main.innerHTML = renderRosterView();
+    else if (ui.activeTab === "messaging") main.innerHTML = renderMessagingView();
+    else if (ui.activeTab === "sync") main.innerHTML = renderSyncView();
+    bindMainEvents(main);
+  }
+
+  function bindMainEvents(root) {
+    // Quick navigate to lineup
+    root.querySelectorAll("[data-open-lineup]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.selectedMatchId = btn.getAttribute("data-open-lineup");
+        ui.activeTab = "lineup";
+        renderAll();
+      });
+    });
+
+    // Quick navigate to scores
+    root.querySelectorAll("[data-open-scores]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.scoreMatchId = btn.getAttribute("data-open-scores");
+        ui.activeTab = "scores";
+        renderAll();
+      });
+    });
+
+    // Quick copy lineup from schedule/hero
+    root.querySelectorAll("[data-quick-copy-lineup]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const match = store.state.matches.find((m) => m.id === btn.getAttribute("data-quick-copy-lineup"));
+        if (!match) return;
+        const txt = MSG.formatLineupText(match, getActiveSeason(), store.state.players, store.state.team.name);
+        await MSG.copyToClipboard(txt);
+        showToast("Lineup copied to clipboard!");
+      });
+    });
+
+    // Quick jump to Opposing Captain text
+    root.querySelectorAll("[data-msg-opp]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.msgMatchId = btn.getAttribute("data-msg-opp");
+        ui.msgAudience = "opposing";
+        ui.msgTemplateId = "opp_confirm";
+        ui.activeTab = "messaging";
+        refreshMsgDraft();
+        renderAll();
+      });
+    });
+
+    // Hero instant availability buttons
+    root.querySelectorAll("[data-hero-avail]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const status = btn.getAttribute("data-hero-avail");
+        const matchId = btn.getAttribute("data-match-id");
+        if (!ui.session.currentPlayerId) return;
+        await store.setAvailability(matchId, ui.session.currentPlayerId, status);
+        showToast(`Marked as ${status}!`);
+      });
+    });
+
+    // Availability matrix cell click
+    root.querySelectorAll("[data-cell-avail]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [matchId, playerId] = btn.getAttribute("data-cell-avail").split("|");
+        if (!ui.session.isCaptainUnlocked && ui.session.currentPlayerId && ui.session.currentPlayerId !== playerId) {
+          showToast("Tip: Pick your name in the top bar (or unlock Captain Mode to edit others).");
+          return;
+        }
+        if (!ui.session.isCaptainUnlocked && !ui.session.currentPlayerId) {
+          ui.session.currentPlayerId = playerId;
+          store.saveSession(ui.session);
+        }
+        openAvailabilityDialog(matchId, playerId);
+      });
+    });
+
+    // Send availability reminder shortcut
+    const availRem = root.querySelector("#btnSendAvailReminder");
+    if (availRem) {
+      availRem.addEventListener("click", () => {
+        ui.msgAudience = "team";
+        ui.msgTemplateId = "availability";
+        ui.activeTab = "messaging";
+        refreshMsgDraft();
+        renderAll();
+      });
+    }
+
+    // Copy shareable link
+    const copyLinkHandler = async () => {
+      await MSG.copyToClipboard(getShareUrl());
+      showToast("Shareable team link copied!");
+    };
+    const cl1 = root.querySelector("#btnCopyShareLink");
+    const cl2 = root.querySelector("#btnCopyShareLink2");
+    if (cl1) cl1.addEventListener("click", copyLinkHandler);
+    if (cl2) cl2.addEventListener("click", copyLinkHandler);
+
+    // Add / edit match
+    const addMatch = root.querySelector("#btnAddMatch");
+    if (addMatch) addMatch.addEventListener("click", () => openMatchModal(null));
+    root.querySelectorAll("[data-edit-match]").forEach((b) => {
+      b.addEventListener("click", () => openMatchModal(b.getAttribute("data-edit-match")));
+    });
+
+    // Jump to Sync sub-tab
+    root.querySelectorAll("[data-goto-sync]").forEach((b) => {
+      b.addEventListener("click", () => {
+        ui.syncSubTab = b.getAttribute("data-goto-sync");
+        ui.syncPreview = null;
+        ui.activeTab = "sync";
+        renderAll();
+      });
+    });
+
+    // ---- Lineup Builder events ----
+    const lineupSel = root.querySelector("#lineupMatchSelect");
+    if (lineupSel) {
+      lineupSel.addEventListener("change", () => {
+        ui.selectedMatchId = lineupSel.value;
+        renderMain();
+      });
+    }
+
+    root.querySelectorAll("[data-lineup-slot]").forEach((sel) => {
+      sel.addEventListener("change", async () => {
+        const [slotKey, idxStr] = sel.getAttribute("data-lineup-slot").split("|");
+        const idx = parseInt(idxStr, 10);
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
+        if (!Array.isArray(nextLineup[slotKey])) nextLineup[slotKey] = [];
+        nextLineup[slotKey][idx] = sel.value;
+        await store.upsertMatch({ ...match, lineup: nextLineup });
+      });
+    });
+
+    const fmtBtn = root.querySelector("#btnFormatOverride");
+    if (fmtBtn) {
+      fmtBtn.addEventListener("click", () => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (match) openFormatOverrideModal(match);
+      });
+    }
+
+    const autoFillBtn = root.querySelector("#btnAutoFill");
+    if (autoFillBtn) {
+      autoFillBtn.addEventListener("click", async () => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        const season = getActiveSeason();
+        const fmt = M.getMatchFormat(match, season);
+        const slots = M.getCourtSlots(fmt.singlesCount, fmt.doublesCount);
+        const seasonMatches = getSeasonMatches();
+
+        const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
+        const used = M.getAssignedPlayerIds(match);
+
+        // Sort available unassigned players by fewest matches played first for fair rotation
+        const pool = store.state.players
+          .filter((p) => {
+            if (p.active === false || used.has(p.id)) return false;
+            const av = store.state.availability[`${match.id}_${p.id}`];
+            return av && av.status === "available";
+          })
+          .sort((a, b) => {
+            const sa = M.getPlayerSeasonStats(a.id, seasonMatches, store.state.availability).assigned;
+            const sb = M.getPlayerSeasonStats(b.id, seasonMatches, store.state.availability).assigned;
+            return sa - sb;
+          });
+
+        const pickPlayer = (courtType) => {
+          const prefIdx = pool.findIndex((p) =>
+            courtType === "singles" ? p.preferredCourt === "Singles" : p.preferredCourt === "Doubles"
+          );
+          if (prefIdx >= 0) return pool.splice(prefIdx, 1)[0];
+          const bothIdx = pool.findIndex((p) => p.preferredCourt === "Both");
+          if (bothIdx >= 0) return pool.splice(bothIdx, 1)[0];
+          return pool.shift() || null;
+        };
+
+        slots.forEach((slot) => {
+          if (!Array.isArray(nextLineup[slot.key])) nextLineup[slot.key] = [];
+          for (let i = 0; i < slot.size; i++) {
+            if (!nextLineup[slot.key][i]) {
+              const p = pickPlayer(slot.type);
+              if (p) nextLineup[slot.key][i] = p.id;
+            }
+          }
+        });
+
+        await store.upsertMatch({ ...match, lineup: nextLineup });
+        showToast("Auto-filled open courts using available players (balanced by matches played)");
+      });
+    }
+
+    const clearLineupBtn = root.querySelector("#btnClearLineup");
+    if (clearLineupBtn) {
+      clearLineupBtn.addEventListener("click", async () => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        await store.upsertMatch({ ...match, lineup: {} });
+        showToast("Lineup cleared");
+      });
+    }
+
+    const unlockLineup = root.querySelector("#btnUnlockFromLineup");
+    if (unlockLineup) unlockLineup.addEventListener("click", () => promptCaptainPin());
+    const unlockMsg = root.querySelector("#btnUnlockFromMsg");
+    if (unlockMsg) unlockMsg.addEventListener("click", () => promptCaptainPin());
+
+    const bindOpt = (id, key) => {
+      const el = root.querySelector(id);
+      if (el) {
+        el.addEventListener("change", () => {
+          ui.lineupOpts[key] = el.checked;
+          renderMain();
+        });
+      }
+    };
+    bindOpt("#chkOptRatings", "includeRatings");
+    bindOpt("#chkOptNotes", "includeNotes");
+    bindOpt("#chkOptOpp", "forOpposingCaptain");
+
+    const copyLineupMain = root.querySelector("#btnCopyLineupMain");
+    if (copyLineupMain) {
+      copyLineupMain.addEventListener("click", async () => {
+        const txt = root.querySelector("#lineupCopyPreview").textContent;
+        await MSG.copyToClipboard(txt);
+        showToast("Lineup copied! Ready to paste into any group text.");
+      });
+    }
+
+    const textLineupBtn = root.querySelector("#btnTextLineup");
+    if (textLineupBtn) {
+      textLineupBtn.addEventListener("click", () => {
+        ui.msgMatchId = ui.selectedMatchId;
+        ui.msgAudience = ui.lineupOpts.forOpposingCaptain ? "opposing" : "players";
+        ui.msgTemplateId = ui.lineupOpts.forOpposingCaptain ? "opp_lineup" : "lineup";
+        ui.activeTab = "messaging";
+        refreshMsgDraft();
+        renderAll();
+      });
+    }
+
+    // ---- Roster events ----
+    const rSearch = root.querySelector("#rosterSearchInput");
+    if (rSearch) {
+      rSearch.addEventListener("input", () => {
+        ui.rosterSearch = rSearch.value;
+        const pos = rSearch.selectionStart;
+        renderMain();
+        const next = document.getElementById("rosterSearchInput");
+        if (next) {
+          next.focus();
+          next.setSelectionRange(pos, pos);
+        }
+      });
+    }
+
+    root.querySelectorAll("[data-rfilter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.rosterFilter = btn.getAttribute("data-rfilter");
+        renderMain();
+      });
+    });
+
+    const addPlayerBtn = root.querySelector("#btnAddPlayer");
+    if (addPlayerBtn) addPlayerBtn.addEventListener("click", () => openPlayerModal(null));
+    root.querySelectorAll("[data-edit-player]").forEach((btn) => {
+      btn.addEventListener("click", () => openPlayerModal(btn.getAttribute("data-edit-player")));
+    });
+
+    const copyRosterBtn = root.querySelector("#btnCopyRoster");
+    if (copyRosterBtn) {
+      copyRosterBtn.addEventListener("click", async () => {
+        const lines = [
+          `${store.state.team.name} — Roster (${getActiveSeason().name})`,
+          "",
+          ...store.state.players
+            .slice()
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map((p) => `• ${p.name} (${p.ntrp}${p.ratingType || ""})${p.isCaptain ? " [C]" : ""}`)
+        ];
+        await MSG.copyToClipboard(lines.join("\n"));
+        showToast("Team roster copied to clipboard!");
+      });
+    }
+
+    // ---- Messaging Hub events ----
+    root.querySelectorAll("[data-msg-aud]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.msgAudience = btn.getAttribute("data-msg-aud");
+        const defaults = { team: "availability", players: "lineup", opposing: "opp_confirm" };
+        ui.msgTemplateId = defaults[ui.msgAudience];
+        refreshMsgDraft();
+        renderMain();
+      });
+    });
+
+    root.querySelectorAll("[data-msg-tpl]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.msgTemplateId = btn.getAttribute("data-msg-tpl");
+        refreshMsgDraft();
+        renderMain();
+      });
+    });
+
+    const msgMatchSel = root.querySelector("#msgMatchSelect");
+    if (msgMatchSel) {
+      msgMatchSel.addEventListener("change", () => {
+        ui.msgMatchId = msgMatchSel.value;
+        refreshMsgDraft();
+        renderMain();
+      });
+    }
+
+    const msgSingleSel = root.querySelector("#msgSinglePlayerSelect");
+    if (msgSingleSel) {
+      msgSingleSel.addEventListener("change", () => {
+        ui.msgSinglePlayerId = msgSingleSel.value;
+        refreshMsgDraft();
+        renderMain();
+      });
+    }
+
+    const oppNameIn = root.querySelector("#oppCapNameInline");
+    const oppPhoneIn = root.querySelector("#oppCapPhoneInline");
+    if (oppNameIn && oppPhoneIn) {
+      const saveOppInline = async () => {
+        const match = store.state.matches.find((m) => m.id === ui.msgMatchId);
+        if (!match) return;
+        await store.upsertMatch({
+          ...match,
+          opposingCaptainName: oppNameIn.value.trim(),
+          opposingCaptainPhone: oppPhoneIn.value.trim()
+        });
+      };
+      oppNameIn.addEventListener("blur", saveOppInline);
+      oppPhoneIn.addEventListener("blur", saveOppInline);
+    }
+
+    root.querySelectorAll("[data-toggle-recip]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const id = btn.getAttribute("data-toggle-recip");
+        if (ui.msgExcludedIds.has(id)) ui.msgExcludedIds.delete(id);
+        else ui.msgExcludedIds.add(id);
+        renderMain();
+      });
+    });
+
+    const msgArea = root.querySelector("#msgComposerBody");
+    if (msgArea) {
+      msgArea.addEventListener("input", () => {
+        ui.msgBody = msgArea.value;
+        const cc = root.querySelector("#msgCharCount");
+        if (cc) cc.textContent = `${ui.msgBody.length} chars`;
+        const openSms = root.querySelector("#btnOpenSms");
+        if (openSms) {
+          const season = getActiveSeason();
+          const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
+          const tplData = MSG.buildTemplate({
+            audience: ui.msgAudience,
+            templateId: ui.msgTemplateId,
+            team: store.state.team,
+            season,
+            match,
+            upcomingMatches: getUpcomingMatches(),
+            players: store.state.players,
+            availability: store.state.availability,
+            shareUrl: getShareUrl(),
+            singlePlayerId: ui.msgSinglePlayerId
+          });
+          const phones = tplData.recipients
+            .filter((r) => !ui.msgExcludedIds.has(r.id))
+            .map((r) => r.phone)
+            .filter(Boolean);
+          openSms.setAttribute("href", MSG.buildSmsUri(phones, ui.msgBody));
+        }
+      });
+    }
+
+    const copyMsgBtn = root.querySelector("#btnCopyMessage");
+    if (copyMsgBtn) {
+      copyMsgBtn.addEventListener("click", async () => {
+        await MSG.copyToClipboard(ui.msgBody);
+        showToast("Message copied to clipboard!");
+      });
+    }
+
+    const copyPhonesBtn = root.querySelector("#btnCopyPhones");
+    if (copyPhonesBtn) {
+      copyPhonesBtn.addEventListener("click", async () => {
+        const season = getActiveSeason();
+        const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
+        const tplData = MSG.buildTemplate({
+          audience: ui.msgAudience,
+          templateId: ui.msgTemplateId,
+          team: store.state.team,
+          season,
+          match,
+          upcomingMatches: getUpcomingMatches(),
+          players: store.state.players,
+          availability: store.state.availability,
+          shareUrl: getShareUrl(),
+          singlePlayerId: ui.msgSinglePlayerId
+        });
+        const phones = tplData.recipients
+          .filter((r) => !ui.msgExcludedIds.has(r.id))
+          .map((r) => M.formatPhoneDisplay(r.phone))
+          .filter(Boolean);
+        if (!phones.length) {
+          showToast("No phone numbers found for selected recipients.");
+          return;
+        }
+        await MSG.copyToClipboard(phones.join(", "));
+        showToast(`Copied ${phones.length} phone number${phones.length === 1 ? "" : "s"}!`);
+      });
+    }
+
+    // ---- TennisLink Sync & Settings events ----
+    root.querySelectorAll("[data-sync-sub]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.syncSubTab = btn.getAttribute("data-sync-sub");
+        ui.syncPasteText = "";
+        ui.syncPreview = null;
+        renderMain();
+      });
+    });
+
+    const tlFile = root.querySelector("#tlFileInput");
+    if (tlFile) {
+      tlFile.addEventListener("change", () => {
+        const file = tlFile.files && tlFile.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          ui.syncPasteText = String(reader.result || "");
+          runTennisLinkPreview();
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    const tlPaste = root.querySelector("#tlPasteArea");
+    if (tlPaste) {
+      tlPaste.addEventListener("input", () => {
+        ui.syncPasteText = tlPaste.value;
+      });
+    }
+
+    const runTennisLinkPreview = () => {
+      const season = getActiveSeason();
+      if (ui.syncSubTab === "schedule") {
+        ui.syncPreview = TL.parseTennisLinkSchedule(ui.syncPasteText, store.state.team.name, season.id);
+      } else {
+        ui.syncPreview = TL.parseTennisLinkRoster(ui.syncPasteText);
+      }
+      renderMain();
+    };
+
+    const parseBtn = root.querySelector("#btnParseTennisLink");
+    if (parseBtn) parseBtn.addEventListener("click", runTennisLinkPreview);
+
+    const sampleBtn = root.querySelector("#btnLoadSamplePaste");
+    if (sampleBtn) {
+      sampleBtn.addEventListener("click", () => {
+        ui.syncPasteText = ui.syncSubTab === "schedule" ? TL.SAMPLE_SCHEDULE_PASTE : TL.SAMPLE_ROSTER_PASTE;
+        runTennisLinkPreview();
+      });
+    }
+
+    const clearPrev = root.querySelector("#btnClearPreview");
+    if (clearPrev) {
+      clearPrev.addEventListener("click", () => {
+        ui.syncPreview = null;
+        renderMain();
+      });
+    }
+
+    const confirmSched = root.querySelector("#btnConfirmImportSchedule");
+    if (confirmSched) {
+      confirmSched.addEventListener("click", async () => {
+        if (!ui.session.isCaptainUnlocked) {
+          promptCaptainPin();
+          return;
+        }
+        const season = getActiveSeason();
+        const incoming = (ui.syncPreview && ui.syncPreview.matches) || [];
+        if (!incoming.length) return;
+        await store.replaceSeasonMatches(season.id, incoming);
+        ui.selectedMatchId = "";
+        ui.scoreMatchId = "";
+        ui.msgMatchId = "";
+        ui.syncPreview = null;
+        ui.syncPasteText = "";
+        showToast(`${season.name} schedule replaced with ${incoming.length} match${incoming.length === 1 ? "" : "es"}!`);
+        renderAll();
+      });
+    }
+
+    const confirmRoster = root.querySelector("#btnConfirmImportRoster");
+    if (confirmRoster) {
+      confirmRoster.addEventListener("click", async () => {
+        if (!ui.session.isCaptainUnlocked) {
+          promptCaptainPin();
+          return;
+        }
+        const incoming = (ui.syncPreview && ui.syncPreview.players) || [];
+        if (!incoming.length) return;
+        await store.replacePlayers(incoming);
+        ui.session.currentPlayerId = "";
+        store.saveSession(ui.session);
+        ui.msgSinglePlayerId = "";
+        ui.msgExcludedIds.clear();
+        ui.syncPreview = null;
+        ui.syncPasteText = "";
+        showToast(`Roster replaced with ${incoming.length} player${incoming.length === 1 ? "" : "s"}!`);
+        renderAll();
+      });
+    }
+
+    const addSeasonBtn = root.querySelector("#btnAddSeason");
+    if (addSeasonBtn) addSeasonBtn.addEventListener("click", () => openSeasonModal(null));
+    root.querySelectorAll("[data-edit-season]").forEach((btn) => {
+      btn.addEventListener("click", () => openSeasonModal(btn.getAttribute("data-edit-season")));
+    });
+    root.querySelectorAll("[data-switch-season]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        await store.updateTeam({ activeSeasonId: btn.getAttribute("data-switch-season") });
+        ui.selectedMatchId = "";
+        ui.scoreMatchId = "";
+        ui.msgMatchId = "";
+        showToast("Switched season");
+      });
+    });
+
+    const teamForm = root.querySelector("#teamSettingsForm");
+    if (teamForm) {
+      teamForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        if (!ui.session.isCaptainUnlocked) return;
+        await store.updateTeam({
+          name: root.querySelector("#cfgTeamName").value.trim() || "USTA Team",
+          homeFacility: root.querySelector("#cfgHomeFacility").value.trim()
+        });
+        showToast("Team settings saved");
+      });
+    }
+
+    const chPin = root.querySelector("#btnChangePin");
+    if (chPin) {
+      chPin.addEventListener("click", () => {
+        openDialog(
+          "Change Captain PIN",
+          `<form id="newPinForm" class="form-grid">
+             <div class="form-field full">
+               <label for="newPinIn">New Captain PIN (4+ characters)</label>
+               <input id="newPinIn" class="input" type="password" minlength="4" required />
+             </div>
+             <div class="form-field full btn-row" style="justify-content:flex-end">
+               <button type="button" class="btn" data-close-dlg>Cancel</button>
+               <button type="submit" class="btn btn-primary">Update PIN</button>
+             </div>
+           </form>`,
+          (body) => {
+            body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+            body.querySelector("#newPinForm").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              await store.setCaptainPin(body.querySelector("#newPinIn").value);
+              closeDialog();
+              showToast("Captain PIN updated");
+            });
+          }
+        );
+      });
+    }
+
+    const expBtn = root.querySelector("#btnExportBackup");
+    if (expBtn) {
+      expBtn.addEventListener("click", () => {
+        const blob = new Blob([store.exportJson()], { type: "application/json" });
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(blob);
+        a.download = `courtside-usta-backup-${new Date().toISOString().slice(0, 10)}.json`;
+        a.click();
+        URL.revokeObjectURL(a.href);
+        showToast("Backup JSON downloaded");
+      });
+    }
+
+    const impIn = root.querySelector("#importBackupInput");
+    if (impIn) {
+      impIn.addEventListener("change", () => {
+        const file = impIn.files && impIn.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async () => {
+          try {
+            await store.importJson(String(reader.result || ""));
+            showToast("Backup restored!");
+          } catch (err) {
+            showToast(`Restore failed: ${err.message}`);
+          }
+        };
+        reader.readAsText(file);
+      });
+    }
+
+    const resetBtn = root.querySelector("#btnResetDemo");
+    if (resetBtn) {
+      resetBtn.addEventListener("click", async () => {
+        if (!global.confirm("Reset local demo data back to the sample Winter & Spring seasons?")) return;
+        await store.resetDemoData();
+        showToast("Demo data restored");
+      });
+    }
+
+    const fbForm = root.querySelector("#firebaseConfigForm");
+    if (fbForm) {
+      fbForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const cfg = {
+          apiKey: root.querySelector("#fbApiKey").value.trim(),
+          authDomain: root.querySelector("#fbAuthDomain").value.trim(),
+          projectId: root.querySelector("#fbProjectId").value.trim(),
+          appId: root.querySelector("#fbAppId").value.trim()
+        };
+        const teamId = root.querySelector("#fbTeamId").value.trim() || "my-usta-team";
+        if (!cfg.apiKey || !cfg.projectId) {
+          showToast("Please enter at least your Firebase apiKey and projectId.");
+          return;
+        }
+        store.saveFirebaseConfig(cfg);
+        ui.session.teamCode = teamId;
+        store.saveSession(ui.session);
+        try {
+          await store.connectFirebase(cfg, teamId);
+          showToast("Connected to Firebase Firestore Live!");
+        } catch (err) {
+          showToast(`Firebase connection error: ${err.message}`);
+        }
+      });
+    }
+
+    const discFb = root.querySelector("#btnDisconnectFb");
+    if (discFb) {
+      discFb.addEventListener("click", () => {
+        store.saveFirebaseConfig(null);
+        store.disconnectFirebase();
+        showToast("Switched back to Local Demo Mode");
+      });
+    }
+
+    // ---- Scores Tab events ----
+    const scoreMatchSel = root.querySelector("#scoreMatchSelect");
+    if (scoreMatchSel) {
+      scoreMatchSel.addEventListener("change", () => {
+        ui.scoreMatchId = scoreMatchSel.value;
+        renderMain();
+      });
+    }
+
+    root.querySelectorAll("[data-select-score-match]").forEach((row) => {
+      row.addEventListener("click", () => {
+        ui.scoreMatchId = row.getAttribute("data-select-score-match");
+        renderMain();
+      });
+    });
+
+    const collectScorecardFromDom = () => {
+      const scores = {};
+      root.querySelectorAll("[data-score-court]").forEach((row) => {
+        const key = row.getAttribute("data-score-court");
+        const val = (f) => {
+          const el = row.querySelector(`[data-score-field="${f}"]`);
+          return el ? el.value.trim() : "";
+        };
+        const entry = {
+          opponents: val("opponents").slice(0, 80),
+          s1Us: val("s1Us").replace(/[^\d]/g, "").slice(0, 2),
+          s1Them: val("s1Them").replace(/[^\d]/g, "").slice(0, 2),
+          s2Us: val("s2Us").replace(/[^\d]/g, "").slice(0, 2),
+          s2Them: val("s2Them").replace(/[^\d]/g, "").slice(0, 2),
+          s3Us: val("s3Us").replace(/[^\d]/g, "").slice(0, 2),
+          s3Them: val("s3Them").replace(/[^\d]/g, "").slice(0, 2),
+          outcome: val("outcome") || "auto"
+        };
+        const hasAny =
+          entry.opponents ||
+          entry.s1Us ||
+          entry.s1Them ||
+          entry.s2Us ||
+          entry.s2Them ||
+          entry.s3Us ||
+          entry.s3Them ||
+          entry.outcome !== "auto";
+        if (hasAny) scores[key] = entry;
+      });
+      return scores;
+    };
+
+    const updateLiveScorePreview = () => {
+      const season = getActiveSeason();
+      const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
+      if (!match) return;
+      const draftScores = collectScorecardFromDom();
+      const ev = M.evaluateMatchScore({ ...match, courtScores: draftScores, teamScore: "" }, season);
+
+      root.querySelectorAll("[data-score-court]").forEach((row) => {
+        const key = row.getAttribute("data-score-court");
+        const cEv = ev.perCourt[key] || { outcome: "", outcomeLabel: "" };
+        row.classList.toggle("is-win", cEv.outcome === "win");
+        row.classList.toggle("is-loss", cEv.outcome === "loss");
+        const pillWrap = row.querySelector(`[data-court-pill="${key}"]`);
+        if (pillWrap) {
+          const cls = cEv.outcome === "win" ? "badge-win" : cEv.outcome === "loss" ? "badge-loss" : "badge-muted";
+          pillWrap.innerHTML = `<span class="badge ${cls}">${esc(cEv.outcomeLabel || "—")}</span>`;
+        }
+      });
+
+      const badge = root.querySelector("#liveTeamScoreBadge");
+      if (badge) {
+        const bCls =
+          ev.result === "loss" ? "badge-loss" : ev.result === "tie" ? "badge-tie" : ev.result === "win" ? "badge-win" : "badge-muted";
+        badge.className = `badge ${bCls}`;
+        badge.textContent = ev.teamScore || "Not Scored";
+      }
+    };
+
+    const scContainer = root.querySelector("#scorecardCourtsContainer");
+    if (scContainer) {
+      scContainer.addEventListener("input", updateLiveScorePreview);
+      scContainer.addEventListener("change", updateLiveScorePreview);
+    }
+
+    const saveScoreBtn = root.querySelector("#btnSaveScorecard");
+    if (saveScoreBtn) {
+      saveScoreBtn.addEventListener("click", async () => {
+        if (!ui.session.isCaptainUnlocked) {
+          promptCaptainPin();
+          return;
+        }
+        const season = getActiveSeason();
+        const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
+        if (!match) return;
+        const courtScores = collectScorecardFromDom();
+        const ev = M.evaluateMatchScore({ ...match, courtScores, teamScore: "" }, season);
+        const statusEl = root.querySelector("#scoreMatchStatus");
+        let nextStatus = statusEl ? statusEl.value : match.status;
+        if (ev.courtsRecorded > 0 && nextStatus === "scheduled") {
+          nextStatus = "completed";
+        }
+        await store.upsertMatch({
+          ...match,
+          courtScores,
+          teamScore: ev.teamScore || "",
+          status: nextStatus
+        });
+        showToast(ev.teamScore ? `Scorecard saved (${ev.teamScore})!` : "Scorecard saved!");
+      });
+    }
+
+    const clearScoreBtn = root.querySelector("#btnClearScorecard");
+    if (clearScoreBtn) {
+      clearScoreBtn.addEventListener("click", async () => {
+        if (!ui.session.isCaptainUnlocked) {
+          promptCaptainPin();
+          return;
+        }
+        const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
+        if (!match) return;
+        if (!global.confirm(`Clear all entered court scores for vs ${match.opponent}?`)) return;
+        await store.upsertMatch({
+          ...match,
+          courtScores: {},
+          teamScore: "",
+          status: match.status === "completed" ? "scheduled" : match.status
+        });
+        showToast("Match scores cleared");
+      });
+    }
+
+    const copyScoreBtn = root.querySelector("#btnCopyScorecard");
+    if (copyScoreBtn) {
+      copyScoreBtn.addEventListener("click", async () => {
+        const season = getActiveSeason();
+        const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
+        if (!match) return;
+        const draftScores = ui.session.isCaptainUnlocked ? collectScorecardFromDom() : (match.courtScores || {});
+        const txt = M.formatScorecardText(
+          { ...match, courtScores: draftScores },
+          season,
+          store.state.players,
+          store.state.team.name
+        );
+        await MSG.copyToClipboard(txt);
+        showToast("Scorecard copied to clipboard!");
+      });
+    }
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderMain();
+  }
+
+  function bindGlobalControls() {
+    document.getElementById("dialogCloseBtn").addEventListener("click", closeDialog);
+
+    document.querySelectorAll("[data-tab]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.activeTab = btn.getAttribute("data-tab");
+        if (ui.activeTab === "messaging" && !ui.msgBody) {
+          refreshMsgDraft();
+        }
+        renderAll();
+      });
+    });
+
+    document.getElementById("seasonSelect").addEventListener("change", async (e) => {
+      await store.updateTeam({ activeSeasonId: e.target.value });
+      ui.selectedMatchId = "";
+      ui.scoreMatchId = "";
+      ui.msgMatchId = "";
+      if (ui.activeTab === "messaging") refreshMsgDraft();
+      showToast(`Switched to ${getActiveSeason().name}`);
+    });
+
+    document.getElementById("playerIdentitySelect").addEventListener("change", (e) => {
+      ui.session.currentPlayerId = e.target.value;
+      store.saveSession(ui.session);
+      renderMain();
+    });
+
+    document.getElementById("captainModeBtn").addEventListener("click", () => {
+      if (ui.session.isCaptainUnlocked) {
+        ui.session.isCaptainUnlocked = false;
+        store.saveSession(ui.session);
+        showToast("Captain Mode locked");
+        renderAll();
+      } else {
+        promptCaptainPin();
+      }
+    });
+  }
+
+  async function boot() {
+    bindGlobalControls();
+    store.subscribe(() => renderAll());
+    await store.init();
+    refreshMsgDraft();
+    renderAll();
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})(window);
