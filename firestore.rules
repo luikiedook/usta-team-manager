@@ -12,8 +12,23 @@ rules_version = '2';
 //   - activeSeasonId: string (required, 0..64 chars)
 //   - tennisLinkUrl: string (required, 0..300 chars, empty or http(s) URL)
 //   - ownerUid: string (required, immutable after create, == creator auth.uid)
-//   - captainUids: list<string> (required, 1..10 items, only editable by ownerUid)
+//   - captainUids: list<string> (required, 1..10 items; editable by ownerUid, or self-appended once by a team member during legacy pinSynced initialization)
+//   - defaultPinHint: string (optional, 0..12 chars; "" once custom PIN is set, "1234" only in initial demo state)
+//   - pinSynced: bool (optional, true once the team's PIN hash has been synced to captain_pins; once true, legacy PIN initialization is permanently closed)
 //   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/captain_pins
+// Document ID: {pinHash} (client-computed SHA-256 hex or fallback hash of Captain PIN, 16..128 chars, [a-zA-Z0-9_-])
+// Fields:
+//   - active: bool (required)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/captain_devices
+// Document ID: {uid} (Firebase Auth UID, must match request.auth.uid on write)
+// Fields:
+//   - uid: string (required, immutable, == document ID)
+//   - pinHash: string (required, 16..128 chars, must match an active teams/{teamId}/captain_pins/{pinHash} doc)
+//   - grantedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/members
 // Document ID: {uid} (Firebase Auth UID)
@@ -123,6 +138,10 @@ service cloud.firestore {
       );
     }
 
+    function isValidPinHash(val) {
+      return isValidString(val, 16, 128) && val.matches('^[a-zA-Z0-9_-]{16,128}$');
+    }
+
     function teamPath(teamId) {
       return /databases/$(database)/documents/teams/$(teamId);
     }
@@ -135,6 +154,31 @@ service cloud.firestore {
       return get(teamPath(teamId)).data;
     }
 
+    function captainPinPath(teamId, pinHash) {
+      return /databases/$(database)/documents/teams/$(teamId)/captain_pins/$(pinHash);
+    }
+
+    function captainDevicePath(teamId, uid) {
+      return /databases/$(database)/documents/teams/$(teamId)/captain_devices/$(uid);
+    }
+
+    function hasActiveCaptainPin(teamId, pinHash) {
+      return isValidPinHash(pinHash) &&
+        exists(captainPinPath(teamId, pinHash)) &&
+        get(captainPinPath(teamId, pinHash)).data.active == true;
+    }
+
+    function isCaptainDevicePinActive(teamId, deviceData) {
+      return deviceData is map &&
+        'pinHash' in deviceData &&
+        hasActiveCaptainPin(teamId, deviceData.pinHash);
+    }
+
+    function hasValidCaptainDevice(teamId) {
+      return exists(captainDevicePath(teamId, request.auth.uid)) &&
+        isCaptainDevicePinActive(teamId, get(captainDevicePath(teamId, request.auth.uid)).data);
+    }
+
     function isTeamOwner(teamId) {
       return isAuthenticated() && teamExists(teamId) && teamDoc(teamId).ownerUid == request.auth.uid;
     }
@@ -142,7 +186,8 @@ service cloud.firestore {
     function isTeamCaptain(teamId) {
       return isAuthenticated() && teamExists(teamId) && (
         teamDoc(teamId).ownerUid == request.auth.uid ||
-        request.auth.uid in teamDoc(teamId).captainUids
+        request.auth.uid in teamDoc(teamId).captainUids ||
+        hasValidCaptainDevice(teamId)
       );
     }
 
@@ -159,10 +204,25 @@ service cloud.firestore {
       return get(/databases/$(database)/documents/teams/$(teamId)/members/$(request.auth.uid)).data.playerId;
     }
 
+    function isValidLegacyPinInit(teamId) {
+      return isTeamMember(teamId) &&
+        (!('pinSynced' in resource.data) || resource.data.pinSynced == false) &&
+        resource.data.captainUids is list &&
+        request.resource.data.pinSynced == true &&
+        request.resource.data.defaultPinHint == '' &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['captainUids', 'defaultPinHint', 'pinSynced', 'updatedAt']) &&
+        (
+          (request.auth.uid in resource.data.captainUids &&
+            request.resource.data.captainUids == resource.data.captainUids) ||
+          (!(request.auth.uid in resource.data.captainUids) &&
+            request.resource.data.captainUids == resource.data.captainUids.concat([request.auth.uid]))
+        );
+    }
+
     // ---- Domain Validators (called on BOTH create and update) ----
 
     function isValidTeam(data) {
-      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'defaultPinHint', 'pinSynced', 'updatedAt']) &&
         hasRequiredFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'updatedAt']) &&
         isValidString(data.name, 1, 80) &&
         isValidString(data.homeFacility, 0, 120) &&
@@ -173,7 +233,25 @@ service cloud.firestore {
         data.captainUids.size() >= 1 &&
         data.captainUids.size() <= 10 &&
         data.ownerUid in data.captainUids &&
+        (!('defaultPinHint' in data) || isValidString(data.defaultPinHint, 0, 12)) &&
+        (!('pinSynced' in data) || data.pinSynced is bool) &&
         data.updatedAt is timestamp;
+    }
+
+    function isValidCaptainPin(data, pinHash) {
+      return isValidPinHash(pinHash) &&
+        hasOnlyAllowedFields(['active', 'updatedAt']) &&
+        hasRequiredFields(['active', 'updatedAt']) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCaptainDevice(data, uid) {
+      return hasOnlyAllowedFields(['uid', 'pinHash', 'grantedAt']) &&
+        hasRequiredFields(['uid', 'pinHash', 'grantedAt']) &&
+        data.uid == uid &&
+        isValidPinHash(data.pinHash) &&
+        data.grantedAt is timestamp;
     }
 
     function isValidMember(data, uid) {
@@ -315,12 +393,39 @@ service cloud.firestore {
         request.resource.data.ownerUid == request.auth.uid &&
         request.resource.data.captainUids == [request.auth.uid];
 
-      allow update: if isTeamCaptain(teamId) &&
-        isValidTeam(request.resource.data) &&
-        request.resource.data.ownerUid == resource.data.ownerUid &&
-        (isTeamOwner(teamId) || request.resource.data.captainUids == resource.data.captainUids);
+      allow update: if isValidTeam(request.resource.data) &&
+        request.resource.data.ownerUid == resource.data.ownerUid && (
+          (isTeamCaptain(teamId) &&
+            (isTeamOwner(teamId) || request.resource.data.captainUids == resource.data.captainUids)) ||
+          isValidLegacyPinInit(teamId)
+        );
 
       allow delete: if isTeamOwner(teamId);
+
+      // Synced Captain PIN hashes: single-doc lookup by exact hash only; never listable
+      match /captain_pins/{pinHash} {
+        allow get: if isAuthenticated() && teamExists(teamId);
+        allow list: if false;
+        allow create, update: if isTeamCaptain(teamId) && isValidCaptainPin(request.resource.data, pinHash);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      // Multi-device captain authorization proven by knowing an active Captain PIN hash.
+      // Uses isTeamOwner (never isTeamCaptain) to guarantee zero circular dependency.
+      match /captain_devices/{uid} {
+        allow get: if isOwner(uid) || isTeamOwner(teamId);
+        allow list: if false;
+        allow create: if isOwner(uid) &&
+          teamExists(teamId) &&
+          isValidCaptainDevice(request.resource.data, uid) &&
+          hasActiveCaptainPin(teamId, request.resource.data.pinHash);
+        allow update: if isOwner(uid) &&
+          teamExists(teamId) &&
+          isValidCaptainDevice(request.resource.data, uid) &&
+          request.resource.data.uid == resource.data.uid &&
+          hasActiveCaptainPin(teamId, request.resource.data.pinHash);
+        allow delete: if isOwner(uid) || isTeamOwner(teamId);
+      }
 
       match /members/{uid} {
         allow read: if isOwner(uid) || isTeamCaptain(teamId);
@@ -352,7 +457,12 @@ service cloud.firestore {
 
       match /matches/{matchId} {
         allow read: if isTeamMemberOrCaptain(teamId);
-        allow create, update: if isTeamCaptain(teamId) && isValidMatch(request.resource.data);
+        allow create: if isTeamCaptain(teamId) && isValidMatch(request.resource.data);
+        allow update: if isValidMatch(request.resource.data) && (
+          isTeamCaptain(teamId) ||
+          (isTeamMember(teamId) &&
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['courtScores', 'teamScore', 'status', 'updatedAt']))
+        );
         allow delete: if isTeamCaptain(teamId);
       }
 

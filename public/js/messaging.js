@@ -10,7 +10,7 @@
    */
   function formatLineupText(match, season, players, teamName, options) {
     const opts = Object.assign(
-      { includeRatings: true, includeNotes: true, forOpposingCaptain: false },
+      { includeRatings: false, includeNotes: true, forOpposingCaptain: false },
       options || {}
     );
     const M = global.CourtSideModels;
@@ -38,6 +38,10 @@
     lines.push("");
 
     slots.forEach((slot) => {
+      if (M.isCourtDefaulted && M.isCourtDefaulted(match, slot.key)) {
+        lines.push(`${slot.shortLabel}: DEFAULT`);
+        return;
+      }
       const assigned = (match.lineup && Array.isArray(match.lineup[slot.key])) ? match.lineup[slot.key] : [];
       const names = [];
       for (let i = 0; i < slot.size; i++) {
@@ -181,7 +185,7 @@
 
       // Default: official lineup announcement
       const body = match
-        ? formatLineupText(match, season, players, teamName, { includeRatings: true, includeNotes: true })
+        ? formatLineupText(match, season, players, teamName, { includeRatings: false, includeNotes: true })
         : "Select a match to generate the lineup message.";
       return {
         title: "Official Match Lineup",

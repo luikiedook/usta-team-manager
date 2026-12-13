@@ -1073,6 +1073,46 @@ button {
   color: var(--court-blue);
 }
 
+.court-card.is-defaulted {
+  background: var(--red-bg);
+  border-color: rgba(185, 43, 39, 0.35);
+}
+
+.slot-default-banner {
+  display: flex;
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: 9px;
+  border: 1px dashed rgba(185, 43, 39, 0.45);
+  background: #FFFFFF;
+  color: var(--red);
+  font-size: 0.85rem;
+}
+
+.btn-default-line {
+  margin-top: 6px;
+  padding: 3px 8px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: #FFFFFF;
+  color: var(--ink-700);
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-default-line:hover {
+  border-color: var(--red);
+  color: var(--red);
+  background: var(--red-bg);
+}
+
+.btn-default-line.active {
+  background: var(--red);
+  border-color: var(--red);
+  color: #FFFFFF;
+}
+
 /* Scores Page */
 .score-kpi-grid {
   display: grid;

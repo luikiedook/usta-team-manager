@@ -30,12 +30,19 @@
       });
     }
 
+    getDefaultTeamId() {
+      const cfg = this.getSavedFirebaseConfig();
+      if (cfg && cfg.defaultTeamId) return String(cfg.defaultTeamId).trim();
+      if (cfg && cfg.projectId) return String(cfg.projectId).trim();
+      return "demo-team";
+    }
+
     getSession() {
       try {
         const raw = localStorage.getItem(LOCAL_SESSION_KEY);
         if (raw) return JSON.parse(raw);
       } catch (_) {}
-      return { currentPlayerId: "", isCaptainUnlocked: false, teamCode: "demo-team" };
+      return { currentPlayerId: "", isCaptainUnlocked: false, teamCode: this.getDefaultTeamId() };
     }
 
     saveSession(session) {
@@ -75,12 +82,16 @@
     }
 
     async init() {
-      // Check URL ?team=<code>
+      const defaultTeamId = this.getDefaultTeamId();
+      // Check optional URL ?team=<code>
       const urlParams = new URLSearchParams(global.location.search);
       const urlTeam = urlParams.get("team");
       const session = this.getSession();
       if (urlTeam && urlTeam.trim()) {
         session.teamCode = urlTeam.trim();
+        this.saveSession(session);
+      } else if (!session.teamCode || (session.teamCode === "demo-team" && defaultTeamId !== "demo-team")) {
+        session.teamCode = defaultTeamId;
         this.saveSession(session);
       }
 
@@ -91,7 +102,7 @@
       const fbCfg = this.getSavedFirebaseConfig();
       if (fbCfg && /^https?:$/i.test(global.location.protocol)) {
         try {
-          await this.connectFirebase(fbCfg, session.teamCode || this.state.team.id || "my-usta-team");
+          await this.connectFirebase(fbCfg, session.teamCode || defaultTeamId);
         } catch (err) {
           console.warn("Firebase connection failed; staying in Local Demo Mode:", err);
           this.firebaseError = err && err.message ? err.message : String(err);
@@ -165,18 +176,94 @@
     }
 
     async setCaptainPin(newPin) {
+      const oldHash = this.state.team.captainPinHash || "";
       const hash = await global.CourtSideModels.hashPin(newPin);
+      const wasSynced = Boolean(this.state.team.pinSynced);
+      const prevTeam = { ...this.state.team };
+
       this.state.team.captainPinHash = hash;
       this.state.team.defaultPinHint = "";
+      this.state.team.pinSynced = true;
+
+      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
+        const uid = this.fb.auth.currentUser.uid;
+        try {
+          if (!wasSynced) {
+            const existingCaps = Array.isArray(this.state.team.captainUids)
+              ? this.state.team.captainUids.slice()
+              : [];
+            if (!existingCaps.includes(uid) && existingCaps.length < 10) {
+              existingCaps.push(uid);
+              this.state.team.captainUids = existingCaps;
+            }
+            // One-time initialization: flip pinSynced=true & add current captain UID first (strictly 4 fields)
+            const teamRef = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId);
+            await this.fb.fsMod.updateDoc(teamRef, {
+              captainUids: existingCaps,
+              defaultPinHint: "",
+              pinSynced: true,
+              updatedAt: this.fb.serverTimestamp()
+            });
+          }
+
+          await this._fbSetDoc(["teams", this.fb.teamId, "captain_pins", hash], {
+            active: true,
+            updatedAt: this.fb.serverTimestamp()
+          });
+
+          await this._fbSetDoc(["teams", this.fb.teamId, "captain_devices", uid], {
+            uid,
+            pinHash: hash,
+            grantedAt: this.fb.serverTimestamp()
+          }).catch(() => {});
+
+          if (oldHash && oldHash !== hash) {
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "captain_pins", oldHash]).catch(() => {});
+          }
+
+          if (wasSynced) {
+            await this._fbWriteTeam();
+          }
+          this._fbAttachCaptainContactListeners();
+        } catch (err) {
+          // Roll back local state if Firestore write failed so UI stays truthful
+          this.state.team = prevTeam;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
+      }
+
       this.persistLocal();
       this.notify();
-      if (this.mode === "firebase") {
-        await this._fbWriteTeam();
-      }
     }
 
     async verifyCaptainPin(pin) {
       const hash = await global.CourtSideModels.hashPin(pin);
+      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
+        try {
+          const pinRef = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "captain_pins", hash);
+          const pinSnap = await this.fb.fsMod.getDoc(pinRef);
+          if (pinSnap.exists() && pinSnap.data().active === true) {
+            const uid = this.fb.auth.currentUser.uid;
+            await this.fb.fsMod.setDoc(
+              this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "captain_devices", uid),
+              { uid, pinHash: hash, grantedAt: this.fb.serverTimestamp() }
+            );
+            this.state.team.captainPinHash = hash;
+            this.state.team.defaultPinHint = "";
+            this.persistLocal();
+            this._fbAttachCaptainContactListeners();
+            return true;
+          }
+          if (this.state.team.pinSynced) {
+            return false;
+          }
+        } catch (err) {
+          console.warn("Firestore PIN check failed:", err);
+          if (this.state.team.pinSynced) return false;
+        }
+      }
       return hash === this.state.team.captainPinHash;
     }
 
@@ -311,6 +398,35 @@
       }
     }
 
+    async saveMatchScores(matchId, patch) {
+      const idx = this.state.matches.findIndex((m) => m.id === matchId);
+      if (idx < 0) return;
+      const validStatus = ["scheduled", "completed", "rained_out"].includes(patch.status)
+        ? patch.status
+        : this.state.matches[idx].status || "scheduled";
+      const cleanTeamScore = String(patch.teamScore || "").slice(0, 30);
+      const cleanCourtScores = patch.courtScores && typeof patch.courtScores === "object" ? patch.courtScores : {};
+
+      this.state.matches[idx] = {
+        ...this.state.matches[idx],
+        courtScores: cleanCourtScores,
+        teamScore: cleanTeamScore,
+        status: validStatus
+      };
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase" && this.fb) {
+        const ref = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "matches", matchId);
+        await this.fb.fsMod.updateDoc(ref, {
+          courtScores: cleanCourtScores,
+          teamScore: cleanTeamScore,
+          status: validStatus,
+          updatedAt: this.fb.serverTimestamp()
+        });
+      }
+    }
+
     async deleteMatch(matchId) {
       this.state.matches = this.state.matches.filter((m) => m.id !== matchId);
       Object.keys(this.state.availability).forEach((k) => {
@@ -404,6 +520,9 @@
       const auth = authMod.getAuth(app);
       const db = fsMod.getFirestore(app);
 
+      if (typeof auth.authStateReady === "function") {
+        await auth.authStateReady();
+      }
       if (!auth.currentUser) {
         await authMod.signInAnonymously(auth);
       }
@@ -420,26 +539,79 @@
         auth,
         db,
         fsMod,
+        analytics: null,
+        logEventFn: null,
         teamId: cleanTeamId,
         serverTimestamp: fsMod.serverTimestamp,
         unsubs: []
       };
 
+      // Initialize Firebase Analytics non-blockingly when measurementId is configured
+      if (config && config.measurementId) {
+        import(`${base}/firebase-analytics.js`)
+          .then(async (anMod) => {
+            if (!this.fb || this.fb.app !== app) return;
+            const supported = typeof anMod.isSupported === "function" ? await anMod.isSupported() : true;
+            if (supported) {
+              this.fb.analytics = anMod.getAnalytics(app);
+              this.fb.logEventFn = anMod.logEvent;
+            }
+          })
+          .catch((err) => {
+            console.warn("Firebase Analytics unavailable (e.g. ad blocker):", err && err.message ? err.message : err);
+          });
+      }
+
       const teamRef = fsMod.doc(db, "teams", cleanTeamId);
       const teamSnap = await fsMod.getDoc(teamRef);
+      const curUid = auth.currentUser.uid;
 
       if (!teamSnap.exists()) {
         // Bootstrap team in Firestore with current user as ownerUid
         await this._fbPushEntireLocalStateToCloud();
       } else {
-        this.state.team = { ...this.state.team, ...teamSnap.data(), id: cleanTeamId };
+        const cloudTeam = teamSnap.data();
+        this.state.team = {
+          ...this.state.team,
+          defaultPinHint: "",
+          ...cloudTeam,
+          id: cleanTeamId
+        };
+        // One-time migration: if owner/captain already customized PIN locally before PIN sync existed, push it to cloud
+        const isExistingCap =
+          cloudTeam.ownerUid === curUid ||
+          (Array.isArray(cloudTeam.captainUids) && cloudTeam.captainUids.includes(curUid));
+        if (isExistingCap && !cloudTeam.pinSynced && this.state.team.captainPinHash) {
+          try {
+            await this._fbSetDoc(["teams", cleanTeamId, "captain_pins", this.state.team.captainPinHash], {
+              active: true,
+              updatedAt: fsMod.serverTimestamp()
+            });
+            this.state.team.pinSynced = true;
+            this.state.team.defaultPinHint = "";
+            await this._fbWriteTeam();
+          } catch (err) {
+            console.warn("Could not migrate Captain PIN to cloud:", err);
+          }
+        }
       }
 
+      // Live listener on team document so PIN hint, team name, and active season sync across devices
+      const teamUnsub = fsMod.onSnapshot(teamRef, (snap) => {
+        if (!snap.exists()) return;
+        this.state.team = { ...this.state.team, defaultPinHint: "", ...snap.data(), id: cleanTeamId };
+        this.persistLocal();
+        this.notify();
+      }, (err) => {
+        console.warn("Firestore listener (team):", err.message);
+      });
+      this.fb.unsubs.push(teamUnsub);
+
       // Register member doc so Firestore rules recognize team membership
-      const memberRef = fsMod.doc(db, "teams", cleanTeamId, "members", auth.currentUser.uid);
+      const memberRef = fsMod.doc(db, "teams", cleanTeamId, "members", curUid);
       const session = this.getSession();
       await fsMod.setDoc(memberRef, {
-        uid: auth.currentUser.uid,
+        uid: curUid,
         playerId: session.currentPlayerId || "",
         joinedAt: fsMod.serverTimestamp()
       }, { merge: true });
@@ -452,6 +624,8 @@
         });
         this.fb.unsubs.push(unsub);
       };
+      this.fb.attach = attach;
+      this.fb.captainContactUnsubs = [];
 
       attach("seasons", (snap) => {
         const items = [];
@@ -475,17 +649,6 @@
         this.notify();
       });
 
-      attach("player_contacts", (snap) => {
-        const contacts = new Map();
-        snap.forEach((d) => contacts.set(d.id, d.data()));
-        this.state.players = this.state.players.map((p) => {
-          const c = contacts.get(p.id);
-          return c ? { ...p, phone: c.phone || "", email: c.email || "", notes: c.notes || "" } : p;
-        });
-        this.persistLocal();
-        this.notify();
-      });
-
       attach("matches", (snap) => {
         const contactById = new Map(this.state.matches.map((m) => [m.id, { opposingCaptainPhone: m.opposingCaptainPhone }]));
         const items = [];
@@ -495,17 +658,6 @@
         });
         items.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
         this.state.matches = items;
-        this.persistLocal();
-        this.notify();
-      });
-
-      attach("match_contacts", (snap) => {
-        const contacts = new Map();
-        snap.forEach((d) => contacts.set(d.id, d.data()));
-        this.state.matches = this.state.matches.map((m) => {
-          const c = contacts.get(m.id);
-          return c ? { ...m, opposingCaptainPhone: c.opposingCaptainPhone || "" } : m;
-        });
         this.persistLocal();
         this.notify();
       });
@@ -520,9 +672,55 @@
         this.notify();
       });
 
+      this._fbAttachCaptainContactListeners();
+
       this.mode = "firebase";
       this.firebaseError = null;
       this.notify();
+    }
+
+    _fbAttachCaptainContactListeners() {
+      if (!this.fb) return;
+      if (Array.isArray(this.fb.captainContactUnsubs)) {
+        this.fb.captainContactUnsubs.forEach((u) => { try { u(); } catch (_) {} });
+      }
+      this.fb.captainContactUnsubs = [];
+      const attachCap = (colName, handler) => {
+        const q = this.fb.fsMod.collection(this.fb.db, "teams", this.fb.teamId, colName);
+        const unsub = this.fb.fsMod.onSnapshot(q, handler, (err) => {
+          console.warn(`Firestore listener (${colName}):`, err.message);
+        });
+        this.fb.captainContactUnsubs.push(unsub);
+        this.fb.unsubs.push(unsub);
+      };
+      attachCap("player_contacts", (snap) => {
+        const contacts = new Map();
+        snap.forEach((d) => contacts.set(d.id, d.data()));
+        this.state.players = this.state.players.map((p) => {
+          const c = contacts.get(p.id);
+          return c ? { ...p, phone: c.phone || "", email: c.email || "", notes: c.notes || "" } : p;
+        });
+        this.persistLocal();
+        this.notify();
+      });
+      attachCap("match_contacts", (snap) => {
+        const contacts = new Map();
+        snap.forEach((d) => contacts.set(d.id, d.data()));
+        this.state.matches = this.state.matches.map((m) => {
+          const c = contacts.get(m.id);
+          return c ? { ...m, opposingCaptainPhone: c.opposingCaptainPhone || "" } : m;
+        });
+        this.persistLocal();
+        this.notify();
+      });
+    }
+
+    logAnalyticsEvent(eventName, params) {
+      try {
+        if (this.fb && this.fb.analytics && typeof this.fb.logEventFn === "function") {
+          this.fb.logEventFn(this.fb.analytics, eventName, params || {});
+        }
+      } catch (_) {}
     }
 
     disconnectFirebase() {
@@ -557,6 +755,8 @@
         captainUids: Array.isArray(this.state.team.captainUids) && this.state.team.captainUids.length
           ? this.state.team.captainUids
           : [uid],
+        defaultPinHint: String(this.state.team.defaultPinHint || "").slice(0, 12),
+        pinSynced: Boolean(this.state.team.pinSynced),
         updatedAt: this.fb.serverTimestamp()
       });
     }
@@ -608,7 +808,16 @@
     }
 
     async _fbPushEntireLocalStateToCloud() {
+      if (this.state.team.captainPinHash) {
+        this.state.team.pinSynced = true;
+      }
       await this._fbWriteTeam();
+      if (this.state.team.captainPinHash) {
+        await this._fbSetDoc(["teams", this.fb.teamId, "captain_pins", this.state.team.captainPinHash], {
+          active: true,
+          updatedAt: this.fb.serverTimestamp()
+        });
+      }
       for (const s of this.state.seasons) {
         await this._fbSetDoc(["teams", this.fb.teamId, "seasons", s.id], {
           name: s.name,

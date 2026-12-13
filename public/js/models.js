@@ -140,13 +140,20 @@
     return phone || "";
   }
 
+  const DEFAULT_LINE_MARKER = "__DEFAULT__";
+
+  function isCourtDefaulted(match, slotKey) {
+    const arr = match && match.lineup && match.lineup[slotKey];
+    return Array.isArray(arr) && arr.includes(DEFAULT_LINE_MARKER);
+  }
+
   function getAssignedPlayerIds(match) {
     const ids = new Set();
     if (!match || !match.lineup) return ids;
     Object.values(match.lineup).forEach((arr) => {
       if (Array.isArray(arr)) {
         arr.forEach((pid) => {
-          if (pid) ids.add(pid);
+          if (pid && pid !== DEFAULT_LINE_MARKER) ids.add(pid);
         });
       }
     });
@@ -500,8 +507,11 @@
     lines.push(`📅 ${formatMatchDate(match.date)} (${match.homeAway || "Home"})${match.location ? ` • ${match.location}` : ""}`);
     lines.push("");
     ev.slots.forEach((slot) => {
+      const defaulted = isCourtDefaulted(match, slot.key);
       const pids = (match.lineup && match.lineup[slot.key]) || [];
-      const names = pids.map((id) => (byId[id] ? byId[id].name : "")).filter(Boolean).join(" / ") || "TBD";
+      const names = defaulted
+        ? "DEFAULT"
+        : pids.map((id) => (byId[id] ? byId[id].name : "")).filter(Boolean).join(" / ") || "TBD";
       const cEv = ev.perCourt[slot.key];
       const opp = match.courtScores && match.courtScores[slot.key] && match.courtScores[slot.key].opponents
         ? ` vs ${match.courtScores[slot.key].opponents}`
@@ -847,6 +857,8 @@
     formatWarmupTime12h,
     normalizePhone,
     formatPhoneDisplay,
+    DEFAULT_LINE_MARKER,
+    isCourtDefaulted,
     getAssignedPlayerIds,
     getPlayerSeasonStats,
     evaluateCourtScore,

@@ -12,7 +12,7 @@
     selectedMatchId: "",
     scoreMatchId: "",
     lineupOpts: {
-      includeRatings: true,
+      includeRatings: false,
       includeNotes: true,
       forOpposingCaptain: false
     },
@@ -70,7 +70,13 @@
 
   function getShareUrl() {
     const url = new URL(global.location.href);
-    url.searchParams.set("team", store.state.team.id || "demo-team");
+    const defaultTeam = store.getDefaultTeamId();
+    const activeTeam = store.state.team.id || defaultTeam;
+    if (activeTeam && activeTeam !== defaultTeam) {
+      url.searchParams.set("team", activeTeam);
+    } else {
+      url.searchParams.delete("team");
+    }
     return url.toString();
   }
 
@@ -128,7 +134,7 @@
   }
 
   function promptCaptainPin(onSuccess) {
-    const hint = store.state.team.defaultPinHint
+    const hint = store.mode !== "firebase" && store.state.team.defaultPinHint
       ? `<p class="callout" style="margin:0 0 14px">Demo Captain PIN is <strong>${esc(store.state.team.defaultPinHint)}</strong>. You can customize this anytime under Sync &amp; Settings.</p>`
       : "";
 
@@ -156,6 +162,7 @@
           if (ok) {
             ui.session.isCaptainUnlocked = true;
             store.saveSession(ui.session);
+            store.logAnalyticsEvent("captain_unlocked");
             closeDialog();
             showToast("Captain Mode unlocked");
             renderAll();
@@ -551,27 +558,42 @@
         </select>`;
     };
 
+    const defaultedCount = slots.filter((slot) => M.isCourtDefaulted(match, slot.key)).length;
     const courtCardsHtml = slots
       .map((slot) => {
+        const isDef = M.isCourtDefaulted(match, slot.key);
         const assignedArr = (match.lineup && Array.isArray(match.lineup[slot.key])) ? match.lineup[slot.key] : [];
         let inner = "";
-        for (let i = 0; i < slot.size; i++) {
-          const pid = assignedArr[i] || "";
-          if (isCap) {
-            inner += buildSelectHtml(slot.key, i, pid);
-          } else {
-            const p = players.find((x) => x.id === pid);
-            inner += `<div class="slot-readonly">
-              <span>${p ? esc(p.name) : '<span style="color:var(--ink-400)">TBD</span>'}</span>
-              ${p ? `<span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>` : ""}
-            </div>`;
+        if (isDef) {
+          inner = `<div class="slot-default-banner">
+            <span>⛔ <strong>DEFAULT</strong> — Line forfeited in lineup &amp; messages</span>
+          </div>`;
+        } else {
+          for (let i = 0; i < slot.size; i++) {
+            const pid = assignedArr[i] || "";
+            if (isCap) {
+              inner += buildSelectHtml(slot.key, i, pid);
+            } else {
+              const p = players.find((x) => x.id === pid);
+              inner += `<div class="slot-readonly">
+                <span>${p ? esc(p.name) : '<span style="color:var(--ink-400)">TBD</span>'}</span>
+                ${p ? `<span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>` : ""}
+              </div>`;
+            }
           }
         }
         return `
-          <div class="court-card">
+          <div class="court-card ${isDef ? "is-defaulted" : ""}">
             <div class="court-label-box">
               <span class="court-code ${slot.type}">${esc(slot.shortLabel)}</span>
               <span class="court-name">${esc(slot.label)}</span>
+              ${
+                isCap
+                  ? `<button type="button" class="btn-default-line ${isDef ? "active" : ""}" data-toggle-default-line="${esc(slot.key)}" title="${isDef ? "Restore this court to normal lineup" : "Mark this court as Default"}">${isDef ? "↩ Undo Default" : "Set Default"}</button>`
+                  : isDef
+                  ? `<span class="badge badge-loss" style="margin-top:4px">Default</span>`
+                  : ""
+              }
             </div>
             <div class="court-slots">${inner}</div>
           </div>`;
@@ -589,7 +611,7 @@
           <div>
             <h2 class="section-title">Match Lineup Builder</h2>
             <p class="section-sub">
-              ${esc(season.name)} • Format: <strong>${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</strong> (${assignedSet.size}/${needed} spots filled)
+              ${esc(season.name)} • Format: <strong>${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</strong> (${assignedSet.size}/${needed} spots filled${defaultedCount ? ` • ${defaultedCount} line${defaultedCount === 1 ? "" : "s"} defaulted` : ""})
             </p>
           </div>
           <div class="btn-row">
@@ -626,9 +648,6 @@
                 <h3 style="margin:0;font-size:0.98rem;font-weight:800">Copy &amp; Paste Roster / Lineup</h3>
               </div>
               <div class="btn-row" style="margin-bottom:10px;font-size:0.82rem">
-                <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
-                  <input type="checkbox" id="chkOptRatings" ${ui.lineupOpts.includeRatings ? "checked" : ""}/> Ratings
-                </label>
                 <label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer">
                   <input type="checkbox" id="chkOptNotes" ${ui.lineupOpts.includeNotes ? "checked" : ""}/> Notes
                 </label>
@@ -710,10 +729,13 @@
 
     const courtRowsHtml = matchEval.slots
       .map((slot) => {
+        const isDefLine = M.isCourtDefaulted(match, slot.key);
         const pids = (match.lineup && match.lineup[slot.key]) || [];
-        const assignedNames = pids
-          .map((pid) => (byId[pid] ? `${byId[pid].name} (${byId[pid].ntrp})` : ""))
-          .filter(Boolean);
+        const assignedNames = isDefLine
+          ? []
+          : pids
+              .map((pid) => (byId[pid] ? `${byId[pid].name} (${byId[pid].ntrp})` : ""))
+              .filter(Boolean);
         const sc = courtScores[slot.key] || {};
         const ev = matchEval.perCourt[slot.key] || { outcome: "", outcomeLabel: "", scoreText: "" };
         const rowCls = ev.outcome === "win" ? "is-win" : ev.outcome === "loss" ? "is-loss" : "";
@@ -728,7 +750,7 @@
 
             <div style="display:grid;gap:6px;min-width:0">
               <div style="font-weight:700;font-size:0.9rem;color:var(--ink-900)">
-                ${assignedNames.length ? esc(assignedNames.join(" & ")) : `<span style="color:var(--ink-400);font-weight:600">No lineup set</span>`}
+                ${isDefLine ? `<span class="badge badge-loss">DEFAULT</span>` : assignedNames.length ? esc(assignedNames.join(" & ")) : `<span style="color:var(--ink-400);font-weight:600">No lineup set</span>`}
               </div>
               <input
                 type="text"
@@ -737,7 +759,6 @@
                 data-score-field="opponents"
                 placeholder="Opponent player${slot.size === 2 ? "s" : ""} (optional)"
                 value="${esc(sc.opponents || "")}"
-                ${isCap ? "" : "disabled"}
               />
             </div>
 
@@ -745,31 +766,31 @@
               <div class="set-pair">
                 <span class="set-pair-label">Set 1</span>
                 <div class="set-pair-inputs">
-                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s1Us" aria-label="${esc(slot.label)} Set 1 Us" placeholder="Us" value="${esc(sc.s1Us || "")}" ${isCap ? "" : "disabled"} />
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s1Us" aria-label="${esc(slot.label)} Set 1 Us" placeholder="Us" value="${esc(sc.s1Us || "")}" />
                   <span class="score-dash">-</span>
-                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s1Them" aria-label="${esc(slot.label)} Set 1 Opp" placeholder="Opp" value="${esc(sc.s1Them || "")}" ${isCap ? "" : "disabled"} />
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s1Them" aria-label="${esc(slot.label)} Set 1 Opp" placeholder="Opp" value="${esc(sc.s1Them || "")}" />
                 </div>
               </div>
               <div class="set-pair">
                 <span class="set-pair-label">Set 2</span>
                 <div class="set-pair-inputs">
-                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s2Us" aria-label="${esc(slot.label)} Set 2 Us" placeholder="Us" value="${esc(sc.s2Us || "")}" ${isCap ? "" : "disabled"} />
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s2Us" aria-label="${esc(slot.label)} Set 2 Us" placeholder="Us" value="${esc(sc.s2Us || "")}" />
                   <span class="score-dash">-</span>
-                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s2Them" aria-label="${esc(slot.label)} Set 2 Opp" placeholder="Opp" value="${esc(sc.s2Them || "")}" ${isCap ? "" : "disabled"} />
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s2Them" aria-label="${esc(slot.label)} Set 2 Opp" placeholder="Opp" value="${esc(sc.s2Them || "")}" />
                 </div>
               </div>
               <div class="set-pair">
                 <span class="set-pair-label">Set 3 / TB</span>
                 <div class="set-pair-inputs">
-                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s3Us" aria-label="${esc(slot.label)} Set 3 Us" placeholder="Us" value="${esc(sc.s3Us || "")}" ${isCap ? "" : "disabled"} />
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s3Us" aria-label="${esc(slot.label)} Set 3 Us" placeholder="Us" value="${esc(sc.s3Us || "")}" />
                   <span class="score-dash">-</span>
-                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s3Them" aria-label="${esc(slot.label)} Set 3 Opp" placeholder="Opp" value="${esc(sc.s3Them || "")}" ${isCap ? "" : "disabled"} />
+                  <input type="text" inputmode="numeric" maxlength="2" class="score-num" data-score-field="s3Them" aria-label="${esc(slot.label)} Set 3 Opp" placeholder="Opp" value="${esc(sc.s3Them || "")}" />
                 </div>
               </div>
             </div>
 
             <div>
-              <select class="select" style="padding:7px 9px;font-size:0.82rem" data-score-field="outcome" aria-label="${esc(slot.label)} Result" ${isCap ? "" : "disabled"}>
+              <select class="select" style="padding:7px 9px;font-size:0.82rem" data-score-field="outcome" aria-label="${esc(slot.label)} Result">
                 <option value="auto" ${curOutcome === "auto" ? "selected" : ""}>Auto (sets)</option>
                 <option value="win" ${curOutcome === "win" ? "selected" : ""}>Win</option>
                 <option value="loss" ${curOutcome === "loss" ? "selected" : ""}>Loss</option>
@@ -881,36 +902,23 @@
           </div>
         </div>
 
-        ${
-          !isCap
-            ? `<div class="callout" style="margin-bottom:14px">Viewing scores in read-only mode. Unlock <strong>Captain Mode</strong> in the top bar to enter or edit court scores.</div>`
-            : `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
-                 <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-                   <label for="scoreMatchStatus" style="font-size:0.82rem;font-weight:700;color:var(--ink-700)">Match Status:</label>
-                   <select id="scoreMatchStatus" class="select" style="width:auto;padding:6px 10px;font-size:0.84rem">
-                     <option value="scheduled" ${match.status === "scheduled" ? "selected" : ""}>Scheduled</option>
-                     <option value="completed" ${match.status === "completed" ? "selected" : ""}>Completed</option>
-                     <option value="rained_out" ${match.status === "rained_out" ? "selected" : ""}>Rained Out</option>
-                   </select>
-                   <span style="font-size:0.78rem;color:var(--ink-500)">Enter games (e.g. 6-4, 3-6, 10-7 for a 3rd-set match tiebreak).</span>
-                 </div>
-                 <div class="btn-row">
-                   <button type="button" class="btn btn-sm" data-open-lineup="${esc(match.id)}">🎾 Edit Lineup</button>
-                   <button type="button" class="btn btn-sm" id="btnCopyScorecard">📋 Copy Scorecard</button>
-                   <button type="button" class="btn btn-sm" id="btnClearScorecard">Clear</button>
-                   <button type="button" class="btn btn-volt btn-sm" id="btnSaveScorecard">✓ Save Scorecard</button>
-                 </div>
-               </div>`
-        }
-
-        ${
-          !isCap
-            ? `<div class="btn-row" style="margin-bottom:14px">
-                 <button type="button" class="btn btn-sm" id="btnCopyScorecard">📋 Copy Scorecard</button>
-                 <button type="button" class="btn btn-sm" data-open-lineup="${esc(match.id)}">🎾 View Lineup</button>
-               </div>`
-            : ""
-        }
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+            <label for="scoreMatchStatus" style="font-size:0.82rem;font-weight:700;color:var(--ink-700)">Match Status:</label>
+            <select id="scoreMatchStatus" class="select" style="width:auto;padding:6px 10px;font-size:0.84rem">
+              <option value="scheduled" ${match.status === "scheduled" ? "selected" : ""}>Scheduled</option>
+              <option value="completed" ${match.status === "completed" ? "selected" : ""}>Completed</option>
+              <option value="rained_out" ${match.status === "rained_out" ? "selected" : ""}>Rained Out</option>
+            </select>
+            <span style="font-size:0.78rem;color:var(--ink-500)">Anyone on the team can enter scores (e.g. 6-4, 3-6, 10-7 for a 3rd-set match tiebreak).</span>
+          </div>
+          <div class="btn-row">
+            <button type="button" class="btn btn-sm" data-open-lineup="${esc(match.id)}">🎾 ${isCap ? "Edit" : "View"} Lineup</button>
+            <button type="button" class="btn btn-sm" id="btnCopyScorecard">📋 Copy Scorecard</button>
+            <button type="button" class="btn btn-sm" id="btnClearScorecard">Clear</button>
+            <button type="button" class="btn btn-volt btn-sm" id="btnSaveScorecard">✓ Save Scorecard</button>
+          </div>
+        </div>
 
         <div id="scorecardCourtsContainer">
           ${courtRowsHtml}
@@ -1946,6 +1954,7 @@
         const matchId = btn.getAttribute("data-match-id");
         if (!ui.session.currentPlayerId) return;
         await store.setAvailability(matchId, ui.session.currentPlayerId, status);
+        store.logAnalyticsEvent("availability_updated", { status, source: "hero" });
         showToast(`Marked as ${status}!`);
       });
     });
@@ -2027,6 +2036,24 @@
       });
     });
 
+    root.querySelectorAll("[data-toggle-default-line]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const slotKey = btn.getAttribute("data-toggle-default-line");
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
+        if (M.isCourtDefaulted(match, slotKey)) {
+          delete nextLineup[slotKey];
+          await store.upsertMatch({ ...match, lineup: nextLineup });
+          showToast(`${slotKey} restored from Default`);
+        } else {
+          nextLineup[slotKey] = [M.DEFAULT_LINE_MARKER];
+          await store.upsertMatch({ ...match, lineup: nextLineup });
+          showToast(`${slotKey} set to DEFAULT`);
+        }
+      });
+    });
+
     const fmtBtn = root.querySelector("#btnFormatOverride");
     if (fmtBtn) {
       fmtBtn.addEventListener("click", () => {
@@ -2072,6 +2099,7 @@
         };
 
         slots.forEach((slot) => {
+          if (M.isCourtDefaulted(match, slot.key)) return;
           if (!Array.isArray(nextLineup[slot.key])) nextLineup[slot.key] = [];
           for (let i = 0; i < slot.size; i++) {
             if (!nextLineup[slot.key][i]) {
@@ -2110,7 +2138,6 @@
         });
       }
     };
-    bindOpt("#chkOptRatings", "includeRatings");
     bindOpt("#chkOptNotes", "includeNotes");
     bindOpt("#chkOptOpp", "forOpposingCaptain");
 
@@ -2119,6 +2146,7 @@
       copyLineupMain.addEventListener("click", async () => {
         const txt = root.querySelector("#lineupCopyPreview").textContent;
         await MSG.copyToClipboard(txt);
+        store.logAnalyticsEvent("lineup_copied", { for_opposing_captain: Boolean(ui.lineupOpts.forOpposingCaptain) });
         showToast("Lineup copied! Ready to paste into any group text.");
       });
     }
@@ -2381,6 +2409,7 @@
         const incoming = (ui.syncPreview && ui.syncPreview.matches) || [];
         if (!incoming.length) return;
         await store.replaceSeasonMatches(season.id, incoming);
+        store.logAnalyticsEvent("tennislink_import", { import_type: "schedule", item_count: incoming.length });
         ui.selectedMatchId = "";
         ui.scoreMatchId = "";
         ui.msgMatchId = "";
@@ -2401,6 +2430,7 @@
         const incoming = (ui.syncPreview && ui.syncPreview.players) || [];
         if (!incoming.length) return;
         await store.replacePlayers(incoming);
+        store.logAnalyticsEvent("tennislink_import", { import_type: "roster", item_count: incoming.length });
         ui.session.currentPlayerId = "";
         store.saveSession(ui.session);
         ui.msgSinglePlayerId = "";
@@ -2450,18 +2480,31 @@
                <label for="newPinIn">New Captain PIN (4+ characters)</label>
                <input id="newPinIn" class="input" type="password" minlength="4" required />
              </div>
+             <div id="newPinErr" class="form-field full" style="color:var(--red);font-size:0.84rem;font-weight:700;display:none"></div>
              <div class="form-field full btn-row" style="justify-content:flex-end">
                <button type="button" class="btn" data-close-dlg>Cancel</button>
-               <button type="submit" class="btn btn-primary">Update PIN</button>
+               <button type="submit" class="btn btn-primary" id="newPinSubmitBtn">Update PIN</button>
              </div>
            </form>`,
           (body) => {
             body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
             body.querySelector("#newPinForm").addEventListener("submit", async (e) => {
               e.preventDefault();
-              await store.setCaptainPin(body.querySelector("#newPinIn").value);
-              closeDialog();
-              showToast("Captain PIN updated");
+              const errEl = body.querySelector("#newPinErr");
+              const submitBtn = body.querySelector("#newPinSubmitBtn");
+              errEl.style.display = "none";
+              submitBtn.disabled = true;
+              submitBtn.textContent = "Saving...";
+              try {
+                await store.setCaptainPin(body.querySelector("#newPinIn").value);
+                closeDialog();
+                showToast(store.mode === "firebase" ? "Captain PIN updated & synced to all devices!" : "Captain PIN updated");
+              } catch (err) {
+                errEl.textContent = `Could not save Captain PIN: ${err && err.message ? err.message : err}`;
+                errEl.style.display = "block";
+                submitBtn.disabled = false;
+                submitBtn.textContent = "Update PIN";
+              }
             });
           }
         );
@@ -2518,7 +2561,7 @@
           projectId: root.querySelector("#fbProjectId").value.trim(),
           appId: root.querySelector("#fbAppId").value.trim()
         };
-        const teamId = root.querySelector("#fbTeamId").value.trim() || "my-usta-team";
+        const teamId = root.querySelector("#fbTeamId").value.trim() || store.getDefaultTeamId();
         if (!cfg.apiKey || !cfg.projectId) {
           showToast("Please enter at least your Firebase apiKey and projectId.");
           return;
@@ -2629,10 +2672,6 @@
     const saveScoreBtn = root.querySelector("#btnSaveScorecard");
     if (saveScoreBtn) {
       saveScoreBtn.addEventListener("click", async () => {
-        if (!ui.session.isCaptainUnlocked) {
-          promptCaptainPin();
-          return;
-        }
         const season = getActiveSeason();
         const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
         if (!match) return;
@@ -2643,33 +2682,37 @@
         if (ev.courtsRecorded > 0 && nextStatus === "scheduled") {
           nextStatus = "completed";
         }
-        await store.upsertMatch({
-          ...match,
-          courtScores,
-          teamScore: ev.teamScore || "",
-          status: nextStatus
-        });
-        showToast(ev.teamScore ? `Scorecard saved (${ev.teamScore})!` : "Scorecard saved!");
+        try {
+          await store.saveMatchScores(match.id, {
+            courtScores,
+            teamScore: ev.teamScore || "",
+            status: nextStatus
+          });
+          store.logAnalyticsEvent("scorecard_saved", { match_status: nextStatus });
+          showToast(ev.teamScore ? `Scorecard saved (${ev.teamScore})!` : "Scorecard saved!");
+        } catch (err) {
+          store.logAnalyticsEvent("app_error", { context: "save_scorecard", error_code: String((err && err.code) || "unknown").slice(0, 40) });
+          showToast(`Could not save scorecard: ${err.message || err}`);
+        }
       });
     }
 
     const clearScoreBtn = root.querySelector("#btnClearScorecard");
     if (clearScoreBtn) {
       clearScoreBtn.addEventListener("click", async () => {
-        if (!ui.session.isCaptainUnlocked) {
-          promptCaptainPin();
-          return;
-        }
         const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
         if (!match) return;
         if (!global.confirm(`Clear all entered court scores for vs ${match.opponent}?`)) return;
-        await store.upsertMatch({
-          ...match,
-          courtScores: {},
-          teamScore: "",
-          status: match.status === "completed" ? "scheduled" : match.status
-        });
-        showToast("Match scores cleared");
+        try {
+          await store.saveMatchScores(match.id, {
+            courtScores: {},
+            teamScore: "",
+            status: match.status === "completed" ? "scheduled" : match.status
+          });
+          showToast("Match scores cleared");
+        } catch (err) {
+          showToast(`Could not clear scores: ${err.message || err}`);
+        }
       });
     }
 
@@ -2679,7 +2722,7 @@
         const season = getActiveSeason();
         const match = getSeasonMatches().find((m) => m.id === ui.scoreMatchId);
         if (!match) return;
-        const draftScores = ui.session.isCaptainUnlocked ? collectScorecardFromDom() : (match.courtScores || {});
+        const draftScores = collectScorecardFromDom();
         const txt = M.formatScorecardText(
           { ...match, courtScores: draftScores },
           season,
@@ -2703,6 +2746,7 @@
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ui.activeTab = btn.getAttribute("data-tab");
+        store.logAnalyticsEvent("tab_view", { tab_name: ui.activeTab });
         if (ui.activeTab === "messaging" && !ui.msgBody) {
           refreshMsgDraft();
         }
