@@ -127,6 +127,18 @@
       if (!loaded.team.captainPinHash) {
         loaded.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
       }
+      const oldPlaceholder = "https://tennislink.usta.com/Leagues/Main/HomePage.aspx";
+      const defaultUstaUrl = global.CourtSideModels.DEFAULT_USTA_URL;
+      if (!loaded.team.tennisLinkUrl || loaded.team.tennisLinkUrl === oldPlaceholder) {
+        loaded.team.tennisLinkUrl = defaultUstaUrl;
+      }
+      if (Array.isArray(loaded.seasons)) {
+        loaded.seasons.forEach((s) => {
+          if (!s.tennisLinkUrl || s.tennisLinkUrl === oldPlaceholder) {
+            s.tennisLinkUrl = defaultUstaUrl;
+          }
+        });
+      }
       this.state = loaded;
       this.persistLocal();
     }

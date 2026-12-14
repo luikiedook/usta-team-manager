@@ -1,6 +1,9 @@
 (function (global) {
   "use strict";
 
+  const DEFAULT_USTA_URL =
+    "https://tennislink.usta.com/Leagues/Main/StatsAndStandings.aspx?t=3&par1=DB00BFE599E0E0531584EB0A7948AFAE6D1C&par2=2027&par3=11";
+
   const SEASON_PRESETS = {
     winter: { label: "Winter (1 Singles / 4 Doubles)", singlesCount: 1, doublesCount: 4 },
     spring: { label: "Spring (2 Singles / 3 Doubles)", singlesCount: 2, doublesCount: 3 },
@@ -570,7 +573,7 @@
         doublesCount: 4,
         teamNumber: "8042193841",
         flight: "Adult 18+ 4.0 Flight A",
-        tennisLinkUrl: "https://tennislink.usta.com/Leagues/Main/HomePage.aspx"
+        tennisLinkUrl: DEFAULT_USTA_URL
       },
       {
         id: springId,
@@ -580,7 +583,7 @@
         doublesCount: 3,
         teamNumber: "8042295104",
         flight: "Adult 18+ 4.0 Flight B",
-        tennisLinkUrl: "https://tennislink.usta.com/Leagues/Main/HomePage.aspx"
+        tennisLinkUrl: DEFAULT_USTA_URL
       }
     ];
 
@@ -833,7 +836,7 @@
         name: "Austin Hard Court 4.0",
         homeFacility: "South Austin Tennis Center",
         activeSeasonId: winterId,
-        tennisLinkUrl: "https://tennislink.usta.com/Leagues/Main/HomePage.aspx",
+        tennisLinkUrl: DEFAULT_USTA_URL,
         captainPinHash: null, // Computed lazily for default PIN "1234"
         defaultPinHint: "1234"
       },
@@ -845,6 +848,7 @@
   }
 
   global.CourtSideModels = {
+    DEFAULT_USTA_URL,
     SEASON_PRESETS,
     uid,
     getCourtSlots,

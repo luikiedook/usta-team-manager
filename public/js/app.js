@@ -80,6 +80,18 @@
     return url.toString();
   }
 
+  function getUstaPageUrl() {
+    const oldPlaceholder = "https://tennislink.usta.com/Leagues/Main/HomePage.aspx";
+    const season = getActiveSeason();
+    const sUrl = season && season.tennisLinkUrl && season.tennisLinkUrl !== oldPlaceholder
+      ? season.tennisLinkUrl
+      : "";
+    const tUrl = store.state.team && store.state.team.tennisLinkUrl && store.state.team.tennisLinkUrl !== oldPlaceholder
+      ? store.state.team.tennisLinkUrl
+      : "";
+    return sUrl || tUrl || M.DEFAULT_USTA_URL;
+  }
+
   function ensureSelectedMatches() {
     const matches = getSeasonMatches();
     const upcoming = getUpcomingMatches();
@@ -135,7 +147,7 @@
 
   function promptCaptainPin(onSuccess) {
     const hint = store.mode !== "firebase" && store.state.team.defaultPinHint
-      ? `<p class="callout" style="margin:0 0 14px">Demo Captain PIN is <strong>${esc(store.state.team.defaultPinHint)}</strong>. You can customize this anytime under Sync &amp; Settings.</p>`
+      ? `<p class="callout" style="margin:0 0 14px">Demo Captain PIN is <strong>${esc(store.state.team.defaultPinHint)}</strong>. You can customize this anytime under Admin.</p>`
       : "";
 
     openDialog(
@@ -215,6 +227,11 @@
             `<option value="${esc(p.id)}" ${p.id === ui.session.currentPlayerId ? "selected" : ""}>${esc(p.name)}</option>`
         )
         .join("");
+
+    const ustaLink = document.getElementById("headerUstaLink");
+    if (ustaLink) {
+      ustaLink.href = getUstaPageUrl();
+    }
 
     const capBtn = document.getElementById("captainModeBtn");
     const capIcon = document.getElementById("captainIcon");
@@ -1233,7 +1250,7 @@
     `;
   }
 
-  // ---- Tab 5: TennisLink Sync & Settings ----
+  // ---- Tab 6: Admin ----
   function renderSyncView() {
     const season = getActiveSeason();
     const isCap = ui.session.isCaptainUnlocked;
@@ -1314,6 +1331,7 @@
             <h2 class="section-title">USTA TennisLink Import</h2>
             <p class="section-sub">Upload a TennisLink "Send to Excel" spreadsheet (.xls/.csv/.tsv) or paste copied table rows below. You can also add or edit matches and players manually from their tabs.</p>
           </div>
+          <a class="btn btn-primary btn-sm" href="${esc(getUstaPageUrl())}" target="_blank" rel="noopener noreferrer">Open USTA Page ↗</a>
         </div>
 
         <div class="segmented" style="margin-bottom:14px">
@@ -1400,6 +1418,10 @@
             <div class="form-field full">
               <label for="cfgHomeFacility">Home Facility</label>
               <input id="cfgHomeFacility" class="input" value="${esc(store.state.team.homeFacility || "")}" ${isCap ? "" : "disabled"} />
+            </div>
+            <div class="form-field full">
+              <label for="cfgTlUrl">USTA TennisLink Page URL</label>
+              <input id="cfgTlUrl" class="input" type="url" value="${esc(getUstaPageUrl())}" placeholder="https://tennislink.usta.com/..." ${isCap ? "" : "disabled"} />
             </div>
             ${
               isCap
@@ -1818,6 +1840,10 @@
            <label for="sTeamNum">TennisLink Team #</label>
            <input id="sTeamNum" class="input" value="${esc(s.teamNumber || "")}" placeholder="8042193841" />
          </div>
+         <div class="form-field full">
+           <label for="sTlUrl">USTA TennisLink Page URL (optional per-season override)</label>
+           <input id="sTlUrl" class="input" type="url" value="${esc(s.tennisLinkUrl || "")}" placeholder="https://tennislink.usta.com/..." />
+         </div>
          <div class="form-field full btn-row" style="justify-content:flex-end">
            <button type="button" class="btn" data-close-dlg>Cancel</button>
            <button type="submit" class="btn btn-primary">Save Season</button>
@@ -1844,7 +1870,8 @@
             singlesCount: parseInt(sIn.value, 10) || 0,
             doublesCount: parseInt(dIn.value, 10) || 0,
             flight: body.querySelector("#sFlight").value.trim(),
-            teamNumber: body.querySelector("#sTeamNum").value.trim()
+            teamNumber: body.querySelector("#sTeamNum").value.trim(),
+            tennisLinkUrl: body.querySelector("#sTlUrl").value.trim()
           };
           await store.upsertSeason(saved);
           if (!existing) {
@@ -2346,7 +2373,7 @@
       });
     }
 
-    // ---- TennisLink Sync & Settings events ----
+    // ---- Admin events ----
     root.querySelectorAll("[data-sync-sub]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ui.syncSubTab = btn.getAttribute("data-sync-sub");
@@ -2470,9 +2497,11 @@
       teamForm.addEventListener("submit", async (e) => {
         e.preventDefault();
         if (!ui.session.isCaptainUnlocked) return;
+        const tlUrlInput = root.querySelector("#cfgTlUrl");
         await store.updateTeam({
           name: root.querySelector("#cfgTeamName").value.trim() || "USTA Team",
-          homeFacility: root.querySelector("#cfgHomeFacility").value.trim()
+          homeFacility: root.querySelector("#cfgHomeFacility").value.trim(),
+          tennisLinkUrl: tlUrlInput ? tlUrlInput.value.trim() : (store.state.team.tennisLinkUrl || "")
         });
         showToast("Team settings saved");
       });

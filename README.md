@@ -129,7 +129,7 @@ https://your-firebase-project-id.web.app
 ### Step 7: First-Time Captain Setup
 1. Open your live `.web.app` URL on your PC first (the first browser to connect bootstraps the team document in Firestore).
 2. Verify the top header badge shows **Firebase Live** (green).
-3. Unlock **Captain Mode** (initial demo PIN: `1234`), go to **TennisLink Sync & Settings → Change Captain PIN**, and set your own Captain PIN.
+3. Unlock **Captain Mode** (initial demo PIN: `1234`), go to **Admin → Change Captain PIN**, and set your own Captain PIN.
    - Your custom PIN syncs securely to Firestore so all other devices (including your phone and co-captains) immediately require the new PIN.
 4. Import your TennisLink **Player Roster** and **Match Schedule** `.xls` spreadsheets (or add players/matches manually), then share `https://your-firebase-project-id.web.app` with your team!
 
