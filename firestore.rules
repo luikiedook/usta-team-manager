@@ -86,7 +86,7 @@ rules_version = '2';
 //   - notes: string (required, 0..500 chars)
 //   - formatOverride: map or null (optional override with singlesCount/doublesCount)
 //   - lineup: map (required, <= 12 court keys)
-//   - courtScores: map (optional, <= 12 court keys 1S..6S/1D..6D -> { opponents, s1Us..s3Them, outcome })
+//   - courtScores: map (optional, <= 12 court keys 1S..6S/1D..6D -> map with <= 8 fields: opponents, s1Us..s3Them, outcome)
 //   - updatedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/match_contacts (Captain-only PII)
@@ -128,18 +128,26 @@ service cloud.firestore {
     }
 
     function isValidString(val, minLen, maxLen) {
-      return val is string && val.size() >= minLen && val.size() <= maxLen;
+      let s = val;
+      return s is string && s.size() >= minLen && s.size() <= maxLen;
+    }
+
+    function isValidMaxString(val, maxLen) {
+      let s = val;
+      return s is string && s.size() <= maxLen;
     }
 
     function isValidOptionalUrl(url) {
-      return url is string && (
-        url.size() == 0 ||
-        (url.size() <= 300 && (url.matches("^https://.*") || url.matches("^http://.*")))
+      let u = url;
+      return u is string && (
+        u.size() == 0 ||
+        (u.size() <= 300 && (u.matches("^https://.*") || u.matches("^http://.*")))
       );
     }
 
     function isValidPinHash(val) {
-      return isValidString(val, 16, 128) && val.matches('^[a-zA-Z0-9_-]{16,128}$');
+      let h = val;
+      return h is string && h.size() >= 16 && h.size() <= 128 && h.matches('^[a-zA-Z0-9_-]{16,128}$');
     }
 
     function teamPath(teamId) {
@@ -163,15 +171,17 @@ service cloud.firestore {
     }
 
     function hasActiveCaptainPin(teamId, pinHash) {
-      return isValidPinHash(pinHash) &&
-        exists(captainPinPath(teamId, pinHash)) &&
-        get(captainPinPath(teamId, pinHash)).data.active == true;
+      let h = pinHash;
+      return isValidPinHash(h) &&
+        exists(captainPinPath(teamId, h)) &&
+        get(captainPinPath(teamId, h)).data.active == true;
     }
 
     function isCaptainDevicePinActive(teamId, deviceData) {
-      return deviceData is map &&
-        'pinHash' in deviceData &&
-        hasActiveCaptainPin(teamId, deviceData.pinHash);
+      let d = deviceData;
+      return d is map &&
+        'pinHash' in d &&
+        hasActiveCaptainPin(teamId, d.pinHash);
     }
 
     function hasValidCaptainDevice(teamId) {
@@ -298,68 +308,64 @@ service cloud.firestore {
     }
 
     function isValidFormatOverride(ov) {
-      return ov == null || (
-        ov is map &&
-        ov.keys().hasOnly(['singlesCount', 'doublesCount']) &&
-        ov.singlesCount is int && ov.singlesCount >= 0 && ov.singlesCount <= 6 &&
-        ov.doublesCount is int && ov.doublesCount >= 0 && ov.doublesCount <= 6
+      let o = ov;
+      return o == null || (
+        o is map &&
+        o.keys().hasOnly(['singlesCount', 'doublesCount']) &&
+        o.singlesCount is int && o.singlesCount >= 0 && o.singlesCount <= 6 &&
+        o.doublesCount is int && o.doublesCount >= 0 && o.doublesCount <= 6
       );
     }
 
-    function isValidScoreCell(val) {
-      return (val is string && val.size() <= 4) || (val is int && val >= 0 && val <= 99);
-    }
-
-    function isValidCourtScoreEntry(entry) {
-      return entry is map &&
-        entry.keys().hasOnly(['opponents', 's1Us', 's1Them', 's2Us', 's2Them', 's3Us', 's3Them', 'outcome']) &&
-        (!('opponents' in entry) || isValidString(entry.opponents, 0, 120)) &&
-        (!('s1Us' in entry) || isValidScoreCell(entry.s1Us)) &&
-        (!('s1Them' in entry) || isValidScoreCell(entry.s1Them)) &&
-        (!('s2Us' in entry) || isValidScoreCell(entry.s2Us)) &&
-        (!('s2Them' in entry) || isValidScoreCell(entry.s2Them)) &&
-        (!('s3Us' in entry) || isValidScoreCell(entry.s3Us)) &&
-        (!('s3Them' in entry) || isValidScoreCell(entry.s3Them)) &&
-        (!('outcome' in entry) || entry.outcome in ['', 'auto', 'win', 'loss', 'default_win', 'default_loss', 'double_default', 'retired_win', 'retired_loss']);
-    }
-
+    // Lightweight scorecard validator kept well under Firestore's 1,000-expression limit even for all 12 courts
     function isValidCourtScores(scores) {
-      return scores is map &&
-        scores.size() <= 12 &&
-        scores.keys().hasOnly(['1S', '2S', '3S', '4S', '5S', '6S', '1D', '2D', '3D', '4D', '5D', '6D']) &&
-        (!('1S' in scores) || isValidCourtScoreEntry(scores['1S'])) &&
-        (!('2S' in scores) || isValidCourtScoreEntry(scores['2S'])) &&
-        (!('3S' in scores) || isValidCourtScoreEntry(scores['3S'])) &&
-        (!('4S' in scores) || isValidCourtScoreEntry(scores['4S'])) &&
-        (!('5S' in scores) || isValidCourtScoreEntry(scores['5S'])) &&
-        (!('6S' in scores) || isValidCourtScoreEntry(scores['6S'])) &&
-        (!('1D' in scores) || isValidCourtScoreEntry(scores['1D'])) &&
-        (!('2D' in scores) || isValidCourtScoreEntry(scores['2D'])) &&
-        (!('3D' in scores) || isValidCourtScoreEntry(scores['3D'])) &&
-        (!('4D' in scores) || isValidCourtScoreEntry(scores['4D'])) &&
-        (!('5D' in scores) || isValidCourtScoreEntry(scores['5D'])) &&
-        (!('6D' in scores) || isValidCourtScoreEntry(scores['6D']));
+      let s = scores;
+      return s is map &&
+        s.size() <= 12 &&
+        s.keys().hasOnly(['1S', '2S', '3S', '4S', '5S', '6S', '1D', '2D', '3D', '4D', '5D', '6D']) &&
+        (!('1S' in s) || (s['1S'] is map && s['1S'].size() <= 8)) &&
+        (!('2S' in s) || (s['2S'] is map && s['2S'].size() <= 8)) &&
+        (!('3S' in s) || (s['3S'] is map && s['3S'].size() <= 8)) &&
+        (!('4S' in s) || (s['4S'] is map && s['4S'].size() <= 8)) &&
+        (!('5S' in s) || (s['5S'] is map && s['5S'].size() <= 8)) &&
+        (!('6S' in s) || (s['6S'] is map && s['6S'].size() <= 8)) &&
+        (!('1D' in s) || (s['1D'] is map && s['1D'].size() <= 8)) &&
+        (!('2D' in s) || (s['2D'] is map && s['2D'].size() <= 8)) &&
+        (!('3D' in s) || (s['3D'] is map && s['3D'].size() <= 8)) &&
+        (!('4D' in s) || (s['4D'] is map && s['4D'].size() <= 8)) &&
+        (!('5D' in s) || (s['5D'] is map && s['5D'].size() <= 8)) &&
+        (!('6D' in s) || (s['6D'] is map && s['6D'].size() <= 8));
+    }
+
+    function isValidScorecardUpdate(data) {
+      let d = data;
+      return d.status in ['scheduled', 'completed', 'rained_out'] &&
+        isValidMaxString(d.teamScore, 30) &&
+        (!('courtScores' in d) || isValidCourtScores(d.courtScores)) &&
+        d.updatedAt is timestamp;
     }
 
     function isValidMatch(data) {
-      return hasOnlyAllowedFields(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'courtScores', 'updatedAt']) &&
-        hasRequiredFields(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'updatedAt']) &&
-        isValidString(data.seasonId, 1, 64) &&
-        isValidString(data.matchNumber, 0, 30) &&
-        isValidString(data.date, 0, 20) &&
-        isValidString(data.time, 0, 20) &&
-        isValidString(data.opponent, 1, 100) &&
-        data.homeAway in ['Home', 'Away'] &&
-        isValidString(data.location, 0, 120) &&
-        isValidString(data.address, 0, 160) &&
-        isValidString(data.opposingCaptainName, 0, 80) &&
-        data.status in ['scheduled', 'completed', 'rained_out'] &&
-        isValidString(data.teamScore, 0, 30) &&
-        isValidString(data.notes, 0, 500) &&
-        isValidFormatOverride(data.formatOverride) &&
-        data.lineup is map && data.lineup.size() <= 12 &&
-        (!('courtScores' in data) || isValidCourtScores(data.courtScores)) &&
-        data.updatedAt is timestamp;
+      let d = data;
+      let k = d.keys();
+      return k.hasOnly(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'courtScores', 'updatedAt']) &&
+        k.hasAll(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'updatedAt']) &&
+        isValidString(d.seasonId, 1, 64) &&
+        isValidMaxString(d.matchNumber, 30) &&
+        isValidMaxString(d.date, 20) &&
+        isValidMaxString(d.time, 20) &&
+        isValidString(d.opponent, 1, 100) &&
+        d.homeAway in ['Home', 'Away'] &&
+        isValidMaxString(d.location, 120) &&
+        isValidMaxString(d.address, 160) &&
+        isValidMaxString(d.opposingCaptainName, 80) &&
+        d.status in ['scheduled', 'completed', 'rained_out'] &&
+        isValidMaxString(d.teamScore, 30) &&
+        isValidMaxString(d.notes, 500) &&
+        isValidFormatOverride(d.formatOverride) &&
+        d.lineup is map && d.lineup.size() <= 12 &&
+        (!('courtScores' in d) || isValidCourtScores(d.courtScores)) &&
+        d.updatedAt is timestamp;
     }
 
     function isValidMatchContact(data) {
@@ -458,10 +464,15 @@ service cloud.firestore {
       match /matches/{matchId} {
         allow read: if isTeamMemberOrCaptain(teamId);
         allow create: if isTeamCaptain(teamId) && isValidMatch(request.resource.data);
-        allow update: if isValidMatch(request.resource.data) && (
-          isTeamCaptain(teamId) ||
-          (isTeamMember(teamId) &&
-            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['courtScores', 'teamScore', 'status', 'updatedAt']))
+        allow update: if isAuthenticated() && (
+          (
+            request.resource.data.diff(resource.data).affectedKeys().hasOnly(['courtScores', 'teamScore', 'status', 'updatedAt']) &&
+            isValidScorecardUpdate(request.resource.data) &&
+            (isTeamMember(teamId) || isTeamCaptain(teamId))
+          ) || (
+            isTeamCaptain(teamId) &&
+            isValidMatch(request.resource.data)
+          )
         );
         allow delete: if isTeamCaptain(teamId);
       }

@@ -115,7 +115,7 @@
       singlePlayerId: ui.msgSinglePlayerId
     });
     ui.msgBody = tpl.body;
-    ui.msgExcludedIds = new Set();
+    ui.msgExcludedIds = new Set(Array.isArray(tpl.defaultExcludedIds) ? tpl.defaultExcludedIds : []);
   }
 
   // ---- Dialog Helper ----
@@ -1191,9 +1191,15 @@
         </div>
 
         ${
-          tplData.recipients.length && ui.msgAudience !== "opposing"
+          tplData.recipients.length
             ? `<div>
-                <div style="font-size:0.8rem;font-weight:700;color:var(--ink-700)">Recipients (click to include/exclude):</div>
+                <div style="font-size:0.8rem;font-weight:700;color:var(--ink-700)">${
+                  ui.msgAudience === "team" && ui.msgTemplateId === "availability"
+                    ? "Recipients (default: captains + players who haven't entered availability for this match — click to include/exclude):"
+                    : ui.msgAudience === "opposing"
+                    ? "Recipients (opposing captain + your team captains — click to include/exclude):"
+                    : "Recipients (click to include/exclude):"
+                }</div>
                 <div class="recipient-chips">
                   ${tplData.recipients
                     .map((r) => {
@@ -1979,6 +1985,8 @@
     const availRem = root.querySelector("#btnSendAvailReminder");
     if (availRem) {
       availRem.addEventListener("click", () => {
+        const upcoming = getUpcomingMatches();
+        ui.msgMatchId = (upcoming[0] || getSeasonMatches()[0] || {}).id || "";
         ui.msgAudience = "team";
         ui.msgTemplateId = "availability";
         ui.activeTab = "messaging";
@@ -2127,7 +2135,7 @@
     const unlockLineup = root.querySelector("#btnUnlockFromLineup");
     if (unlockLineup) unlockLineup.addEventListener("click", () => promptCaptainPin());
     const unlockMsg = root.querySelector("#btnUnlockFromMsg");
-    if (unlockMsg) unlockMsg.addEventListener("click", () => promptCaptainPin());
+    if (unlockMsg) unlockMsg.addEventListener("click", () => promptCaptainPin(() => { refreshMsgDraft(); renderAll(); }));
 
     const bindOpt = (id, key) => {
       const el = root.querySelector(id);
@@ -2745,9 +2753,10 @@
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.addEventListener("click", () => {
+        const prevTab = ui.activeTab;
         ui.activeTab = btn.getAttribute("data-tab");
         store.logAnalyticsEvent("tab_view", { tab_name: ui.activeTab });
-        if (ui.activeTab === "messaging" && !ui.msgBody) {
+        if (ui.activeTab === "messaging" && (prevTab !== "messaging" || !ui.msgBody)) {
           refreshMsgDraft();
         }
         renderAll();
@@ -2776,7 +2785,12 @@
         showToast("Captain Mode locked");
         renderAll();
       } else {
-        promptCaptainPin();
+        promptCaptainPin(() => {
+          if (ui.activeTab === "messaging") {
+            refreshMsgDraft();
+            renderAll();
+          }
+        });
       }
     });
   }

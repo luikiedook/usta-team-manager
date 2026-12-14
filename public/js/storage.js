@@ -401,14 +401,15 @@
     async saveMatchScores(matchId, patch) {
       const idx = this.state.matches.findIndex((m) => m.id === matchId);
       if (idx < 0) return;
+      const prevMatch = this.state.matches[idx];
       const validStatus = ["scheduled", "completed", "rained_out"].includes(patch.status)
         ? patch.status
-        : this.state.matches[idx].status || "scheduled";
+        : prevMatch.status || "scheduled";
       const cleanTeamScore = String(patch.teamScore || "").slice(0, 30);
       const cleanCourtScores = patch.courtScores && typeof patch.courtScores === "object" ? patch.courtScores : {};
 
       this.state.matches[idx] = {
-        ...this.state.matches[idx],
+        ...prevMatch,
         courtScores: cleanCourtScores,
         teamScore: cleanTeamScore,
         status: validStatus
@@ -417,13 +418,21 @@
       this.notify();
 
       if (this.mode === "firebase" && this.fb) {
-        const ref = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "matches", matchId);
-        await this.fb.fsMod.updateDoc(ref, {
-          courtScores: cleanCourtScores,
-          teamScore: cleanTeamScore,
-          status: validStatus,
-          updatedAt: this.fb.serverTimestamp()
-        });
+        try {
+          const ref = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "matches", matchId);
+          await this.fb.fsMod.updateDoc(ref, {
+            courtScores: cleanCourtScores,
+            teamScore: cleanTeamScore,
+            status: validStatus,
+            updatedAt: this.fb.serverTimestamp()
+          });
+        } catch (err) {
+          const curIdx = this.state.matches.findIndex((m) => m.id === matchId);
+          if (curIdx >= 0) this.state.matches[curIdx] = prevMatch;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 

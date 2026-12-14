@@ -116,9 +116,20 @@
         const matchLines = nextList.length
           ? nextList.map((m) => `• ${M.formatMatchDate(m.date)} ${M.formatWarmupTime12h(m.time)} warm-up (${M.formatTime12h(m.time)} match) vs ${m.opponent} (${m.homeAway})`).join("\n")
           : "• Upcoming matches on the schedule";
+        const targetMatch = match || nextList[0] || null;
+        const defaultExcludedIds = [];
+        if (targetMatch) {
+          recipients.forEach((p) => {
+            if (p.isCaptain) return;
+            const av = availability ? availability[`${targetMatch.id}_${p.id}`] : null;
+            const hasResponded = Boolean(av && av.status && av.status !== "pending");
+            if (hasResponded) defaultExcludedIds.push(p.id);
+          });
+        }
         return {
           title: "Availability Check-In",
           recipients,
+          defaultExcludedIds,
           body: `Hey ${teamName}! Please update your availability for our upcoming matches so I can lock in lineups:\n\n${matchLines}\n\nUpdate here: ${shareUrl}\nThanks!`
         };
       }
@@ -194,10 +205,35 @@
       };
     }
 
-    // Opposing Captain
-    const oppRecipient = match && (match.opposingCaptainName || match.opposingCaptainPhone)
-      ? [{ id: "opp", name: match.opposingCaptainName || "Opposing Captain", phone: match.opposingCaptainPhone || "" }]
-      : [];
+    // Opposing Captain(s) + Our Team Captains
+    const oppRecipients = [];
+    if (match && (match.opposingCaptainName || match.opposingCaptainPhone)) {
+      const rawPhones = String(match.opposingCaptainPhone || "")
+        .split(/[,;/]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const rawNames = String(match.opposingCaptainName || "")
+        .split(/[,;/]+/)
+        .map((s) => s.trim())
+        .filter(Boolean);
+      if (rawPhones.length > 1) {
+        rawPhones.forEach((ph, i) => {
+          oppRecipients.push({
+            id: `opp_${i}`,
+            name: rawNames[i] || (i === 0 ? (match.opposingCaptainName || "Opposing Captain") : `Opposing Co-Captain ${i}`),
+            phone: ph
+          });
+        });
+      } else {
+        oppRecipients.push({
+          id: "opp",
+          name: match.opposingCaptainName || "Opposing Captain",
+          phone: match.opposingCaptainPhone || ""
+        });
+      }
+    }
+    const ourCaptains = (players || []).filter((p) => p.active !== false && p.isCaptain);
+    const oppAndTeamCaptains = oppRecipients.concat(ourCaptains);
     const oppFirst = match && match.opposingCaptainName ? match.opposingCaptainName.split(" ")[0] : "Captain";
     const dateStr = match ? M.formatMatchDate(match.date) : "this weekend";
     const timeStr = match ? M.formatTime12h(match.time) : "";
@@ -210,7 +246,7 @@
       });
       return {
         title: "Exchange Lineups",
-        recipients: oppRecipient,
+        recipients: oppAndTeamCaptains,
         body: `Hi ${oppFirst}, here is our lineup for ${dateStr} (${timeStr}):\n\n${lineupBlock}\n\nReady to exchange whenever you are!`
       };
     }
@@ -218,7 +254,7 @@
     if (templateId === "opp_rain" && match) {
       return {
         title: "Weather / Reschedule Check",
-        recipients: oppRecipient,
+        recipients: oppAndTeamCaptains,
         body: `Hi ${oppFirst}, this is the captain of ${teamName}. Checking in on the weather forecast for our ${dateStr} (${timeStr}) match at ${match.location || "the courts"}. How are the courts looking on your end?`
       };
     }
@@ -226,7 +262,7 @@
     if (templateId === "opp_thanks" && match) {
       return {
         title: "Post-Match Thank You",
-        recipients: oppRecipient,
+        recipients: oppAndTeamCaptains,
         body: `Hi ${oppFirst}, thanks for a great match today! I'll enter/confirm scores on TennisLink shortly. Good luck with the rest of your season!`
       };
     }
@@ -239,7 +275,7 @@
 
     return {
       title: "Pre-Match Confirmation",
-      recipients: oppRecipient,
+      recipients: oppAndTeamCaptains,
       body: `Hi ${oppFirst}! This is the captain of ${teamName} confirming our USTA match on ${dateStr} at ${timeStr} (${match ? match.homeAway : "Home"} vs ${match ? match.opponent : "your team"}). ${detailLine} Looking forward to a fun match!`
     };
   }
