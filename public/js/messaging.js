@@ -74,7 +74,7 @@
    * Note: iOS uses `&body=` (or `sms:/open?addresses=...&body=...` for multiple);
    * Android uses `sms:num1,num2?body=`.
    */
-  function buildSmsUri(phones, body) {
+  function buildSmsUri(phones, body, subject) {
     const cleanPhones = Array.from(
       new Set(
         (phones || [])
@@ -83,21 +83,25 @@
       )
     );
     const encodedBody = encodeURIComponent(body || "");
+    const encodedSubject = subject ? encodeURIComponent(subject) : "";
+    const subjectParam = encodedSubject ? `&subject=${encodedSubject}` : "";
     const ua = navigator.userAgent || "";
     const isIOS = /iPhone|iPad|iPod/i.test(ua);
 
     if (!cleanPhones.length) {
-      return isIOS ? `sms:&body=${encodedBody}` : `sms:?body=${encodedBody}`;
+      return isIOS
+        ? `sms:&body=${encodedBody}${subjectParam}`
+        : `sms:?body=${encodedBody}${subjectParam}`;
     }
 
     const recipients = cleanPhones.join(",");
     if (isIOS) {
       if (cleanPhones.length > 1) {
-        return `sms://open?addresses=${recipients}&body=${encodedBody}`;
+        return `sms://open?addresses=${recipients}&body=${encodedBody}${subjectParam}`;
       }
-      return `sms:${recipients}&body=${encodedBody}`;
+      return `sms:${recipients}&body=${encodedBody}${subjectParam}`;
     }
-    return `sms:${recipients}?body=${encodedBody}`;
+    return `sms:${recipients}?body=${encodedBody}${subjectParam}`;
   }
 
   /**

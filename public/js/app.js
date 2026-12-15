@@ -1209,11 +1209,9 @@
             </p>
           </div>
           <div class="btn-row">
-            <button type="button" class="btn btn-sm" id="btnCopyRoster">📋 Copy Roster</button>
             ${
               isCap
-                ? `<button type="button" class="btn btn-sm btn-primary" id="btnAddPlayer">+ Add Player</button>
-                   <button type="button" class="btn btn-sm" data-goto-sync="roster">🔄 Sync from TennisLink</button>`
+                ? `<button type="button" class="btn btn-sm btn-primary" id="btnAddPlayer">+ Add Player</button>`
                 : ""
             }
           </div>
@@ -1271,7 +1269,10 @@
 
     const activeRecipients = tplData.recipients.filter((r) => !ui.msgExcludedIds.has(r.id));
     const phones = activeRecipients.map((r) => r.phone).filter(Boolean);
-    const smsHref = MSG.buildSmsUri(phones, ui.msgBody);
+    const smsSubject = match
+      ? `${M.formatMatchDate(match.date)} vs ${match.opponent} (${match.homeAway})`
+      : (store.state.team.name || "");
+    const smsHref = MSG.buildSmsUri(phones, ui.msgBody, smsSubject);
 
     const templatesByAudience = {
       team: [
@@ -2474,22 +2475,6 @@
       btn.addEventListener("click", () => openPlayerModal(btn.getAttribute("data-edit-player")));
     });
 
-    const copyRosterBtn = root.querySelector("#btnCopyRoster");
-    if (copyRosterBtn) {
-      copyRosterBtn.addEventListener("click", async () => {
-        const lines = [
-          `${store.state.team.name} — Roster (${getActiveSeason().name})`,
-          "",
-          ...store.state.players
-            .slice()
-            .sort((a, b) => a.name.localeCompare(b.name))
-            .map((p) => `• ${p.name} (${p.ntrp}${p.ratingType || ""})${p.isCaptain ? " [C]" : ""}`)
-        ];
-        await MSG.copyToClipboard(lines.join("\n"));
-        showToast("Team roster copied to clipboard!");
-      });
-    }
-
     // ---- Messaging Hub events ----
     root.querySelectorAll("[data-msg-aud]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -2578,7 +2563,10 @@
             .filter((r) => !ui.msgExcludedIds.has(r.id))
             .map((r) => r.phone)
             .filter(Boolean);
-          openSms.setAttribute("href", MSG.buildSmsUri(phones, ui.msgBody));
+          const smsSubject = match
+            ? `${M.formatMatchDate(match.date)} vs ${match.opponent} (${match.homeAway})`
+            : (store.state.team.name || "");
+          openSms.setAttribute("href", MSG.buildSmsUri(phones, ui.msgBody, smsSubject));
         }
       });
     }
