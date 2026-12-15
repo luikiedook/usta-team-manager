@@ -345,14 +345,6 @@
                 <span class="hero-stat-pill">❌ ${outCount} Out</span>
                 <span class="hero-stat-pill">🎾 Lineup: ${assignedCount}/${needed}</span>
               </div>
-              <div class="btn-row" style="margin-top:14px">
-                <button type="button" class="btn btn-volt btn-sm" data-open-match="${esc(nextMatch.id)}|lineup">
-                  ${isCap ? "Set Lineup" : "View Lineup"}
-                </button>
-                <button type="button" class="btn btn-sm" data-open-match="${esc(nextMatch.id)}|scores">🏆 Scorecard</button>
-                <button type="button" class="btn btn-sm" data-quick-copy-lineup="${esc(nextMatch.id)}">📋 Copy Lineup</button>
-                ${isCap ? `<button type="button" class="btn btn-sm" data-msg-opp="${esc(nextMatch.id)}">💬 Opp Captain</button>` : ""}
-              </div>
             </div>
 
             <div class="hero-quick-avail">
