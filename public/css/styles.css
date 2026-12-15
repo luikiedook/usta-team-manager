@@ -1073,9 +1073,18 @@ button {
   z-index: 45;
   background: #FFFFFF;
   border-top: 1px solid var(--border);
-  grid-template-columns: repeat(6, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   padding: 4px 2px calc(4px + env(safe-area-inset-bottom));
   box-shadow: 0 -4px 16px rgba(11, 31, 58, 0.08);
+}
+
+.mobile-nav.has-captain-tabs {
+  grid-template-columns: repeat(6, 1fr);
+}
+
+.nav-tab[hidden],
+.mobile-tab[hidden] {
+  display: none !important;
 }
 
 .mobile-tab {
@@ -1277,6 +1286,228 @@ button {
   border-color: var(--court-blue);
   box-shadow: 0 0 0 2px rgba(22, 78, 148, 0.14);
   background: #F3F8FF;
+}
+
+/* First-visit Player Identity Banner */
+.identity-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  background: linear-gradient(90deg, #EBF4FF 0%, #F5FAFF 100%);
+  border: 1px solid #BDD7F6;
+  color: var(--navy-900);
+}
+
+/* My Availability Personal Cards */
+.my-avail-list {
+  display: grid;
+  gap: 10px;
+}
+
+.my-avail-card {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 13px 15px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #FFFFFF;
+}
+
+.my-avail-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.avail-pill-btn {
+  padding: 7px 12px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  background: #F8FAFC;
+  color: var(--ink-700);
+  font-weight: 700;
+  font-size: 0.82rem;
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+
+.avail-pill-btn:hover {
+  background: #EEF2F7;
+}
+
+.avail-pill-btn.active-available {
+  background: var(--green);
+  border-color: var(--green);
+  color: #FFFFFF;
+}
+
+.avail-pill-btn.active-maybe {
+  background: #E08B00;
+  border-color: #E08B00;
+  color: #FFFFFF;
+}
+
+.avail-pill-btn.active-unavailable {
+  background: var(--red);
+  border-color: var(--red);
+  color: #FFFFFF;
+}
+
+/* Matrix 1-tap Cell + Subtle Note Icon */
+.cell-avail-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.cell-note-btn {
+  width: 24px;
+  height: 26px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink-400);
+  font-size: 0.72rem;
+  opacity: 0.55;
+  transition: opacity 0.12s, background 0.12s;
+}
+
+.cell-note-btn:hover,
+.cell-note-btn.has-note {
+  opacity: 1;
+  background: #EEF2F7;
+  border-color: var(--border);
+  color: var(--ink-700);
+}
+
+/* Match Center Sub-Navigation & Availability Lists */
+.match-center-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+
+.match-avail-grid {
+  display: grid;
+  gap: 8px;
+}
+
+.match-avail-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 13px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #FAFBFD;
+}
+
+.match-avail-row.is-me {
+  background: #F1F7FF;
+  border-color: #BDD7F6;
+}
+
+/* Inline Season Selector (in Schedule) */
+.season-inline-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: #EEF3FA;
+  border: 1px solid var(--border-strong);
+  border-radius: 9px;
+  padding: 4px 10px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--navy-900);
+}
+
+.season-inline-pill select {
+  background: transparent;
+  border: none;
+  font-weight: 700;
+  font-size: 0.84rem;
+  color: var(--navy-900);
+  cursor: pointer;
+  outline: none;
+}
+
+/* Admin Collapsible Advanced Drawer */
+.admin-advanced {
+  padding: 0;
+  overflow: hidden;
+}
+
+.admin-advanced > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-weight: 800;
+  font-size: 0.98rem;
+  color: var(--ink-900);
+  background: #F8FAFD;
+}
+
+.admin-advanced > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-advanced[open] > summary {
+  border-bottom: 1px solid var(--border);
+}
+
+.admin-advanced-body {
+  padding: 18px 20px 20px;
+}
+
+.danger-zone {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid #F3C4C2;
+  background: #FFF7F7;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.clickable-match-row {
+  cursor: pointer;
+}
+
+/* Status chip inside light Admin card */
+.card .chip-local {
+  background: #FEF6DC;
+  color: #855200;
+  border: 1px solid #F2D88B;
+}
+
+.card .chip-live {
+  background: var(--green-bg);
+  color: var(--green);
+  border: 1px solid #B5E4CC;
 }
 
 @media (max-width: 920px) {
