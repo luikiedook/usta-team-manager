@@ -8,6 +8,7 @@
   const store = new global.CourtSideStore();
 
   const ui = {
+    isLoading: true,
     activeTab: "schedule",
     selectedMatchId: "",
     scoreMatchId: "",
@@ -217,6 +218,11 @@
 
   // ---- Header Render ----
   function renderHeader() {
+    if (ui.isLoading && !store.state) {
+      document.getElementById("headerTeamName").textContent = "CourtSide USTA";
+      document.getElementById("headerFlight").textContent = "Loading team...";
+      return;
+    }
     const s = store.state;
     const season = getActiveSeason();
     const isCap = ui.session.isCaptainUnlocked;
@@ -229,7 +235,7 @@
     document.getElementById("headerTeamName").textContent = s.team.name || "CourtSide USTA";
     document.getElementById("headerFlight").textContent = season
       ? `${season.name} • ${season.flight || `${season.singlesCount}S / ${season.doublesCount}D`}`
-      : "USTA League Team";
+      : (ui.isLoading ? "Loading team..." : "USTA League Team");
 
     const playerSel = document.getElementById("playerIdentitySelect");
     playerSel.innerHTML =
@@ -2093,9 +2099,23 @@
     );
   }
 
+  function renderLoadingView() {
+    return `
+      <section class="card loading-card" aria-live="polite">
+        <div class="loading-spinner" aria-hidden="true"></div>
+        <h2 class="section-title" style="margin-top:14px">Loading your team...</h2>
+        <p class="section-sub" style="margin-top:4px">Syncing roster, schedule, and availability.</p>
+      </section>
+    `;
+  }
+
   // ---- Main Render & Event Wiring ----
   function renderMain() {
     const main = document.getElementById("mainContent");
+    if (ui.isLoading || !store.state) {
+      main.innerHTML = renderLoadingView();
+      return;
+    }
     if (ui.activeTab === "schedule") main.innerHTML = renderScheduleView();
     else if (ui.activeTab === "lineup") main.innerHTML = renderLineupView();
     else if (ui.activeTab === "scores") main.innerHTML = renderScoresView();
@@ -3038,8 +3058,12 @@
 
   async function boot() {
     bindGlobalControls();
-    store.subscribe(() => renderAll());
+    renderAll();
+    store.subscribe(() => {
+      if (!ui.isLoading) renderAll();
+    });
     await store.init();
+    ui.isLoading = false;
     refreshMsgDraft();
     renderAll();
   }

@@ -1510,6 +1510,26 @@ button {
   border: 1px solid #B5E4CC;
 }
 
+/* Initial Cloud Sync Loading State */
+.loading-card {
+  text-align: center;
+  padding: 56px 20px;
+}
+
+.loading-spinner {
+  width: 38px;
+  height: 38px;
+  margin: 0 auto;
+  border-radius: 50%;
+  border: 3.5px solid #DCE5F0;
+  border-top-color: var(--court-blue);
+  animation: spin 0.75s linear infinite;
+}
+
+@keyframes spin {
+  to { transform: rotate(360deg); }
+}
+
 @media (max-width: 920px) {
   .grid-lineup,
   .grid-2 {

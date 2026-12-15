@@ -81,6 +81,35 @@
       localStorage.setItem(LOCAL_FB_CFG_KEY, JSON.stringify(cfg));
     }
 
+    hasLocalCache() {
+      try {
+        const raw = localStorage.getItem(LOCAL_DATA_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        return Boolean(parsed && parsed.team && Array.isArray(parsed.seasons));
+      } catch (_) {
+        return false;
+      }
+    }
+
+    createEmptyState(teamId) {
+      return {
+        team: {
+          id: teamId || "my-usta-team",
+          name: "CourtSide USTA",
+          homeFacility: "",
+          activeSeasonId: "",
+          tennisLinkUrl: global.CourtSideModels.DEFAULT_USTA_URL,
+          captainPinHash: null,
+          defaultPinHint: ""
+        },
+        seasons: [],
+        players: [],
+        matches: [],
+        availability: {}
+      };
+    }
+
     async init() {
       const defaultTeamId = this.getDefaultTeamId();
       // Check optional URL ?team=<code>
@@ -95,18 +124,30 @@
         this.saveSession(session);
       }
 
-      // Load local state first so UI renders instantly
-      await this.loadLocalState();
+      const fbCfg = this.getSavedFirebaseConfig();
+      const canTryFirebase = Boolean(fbCfg && /^https?:$/i.test(global.location.protocol));
+      const hadCache = this.hasLocalCache();
+
+      if (hadCache) {
+        await this.loadLocalState();
+      } else if (canTryFirebase) {
+        // New device with Firebase configured: keep state empty while cloud loads (avoid flashing demo names)
+        this.state = this.createEmptyState(session.teamCode || defaultTeamId);
+      } else {
+        await this.loadLocalState();
+      }
 
       // If Firebase config is present and we're served over http(s), try connecting
-      const fbCfg = this.getSavedFirebaseConfig();
-      if (fbCfg && /^https?:$/i.test(global.location.protocol)) {
+      if (canTryFirebase) {
         try {
           await this.connectFirebase(fbCfg, session.teamCode || defaultTeamId);
         } catch (err) {
           console.warn("Firebase connection failed; staying in Local Demo Mode:", err);
           this.firebaseError = err && err.message ? err.message : String(err);
           this.mode = "local";
+          if (!hadCache) {
+            await this.loadLocalState();
+          }
         }
       }
 
@@ -588,7 +629,11 @@
       const curUid = auth.currentUser.uid;
 
       if (!teamSnap.exists()) {
-        // Bootstrap team in Firestore with current user as ownerUid
+        // Bootstrap brand-new team in Firestore with starter template if state is empty
+        if (!this.state || !this.state.seasons || !this.state.seasons.length) {
+          this.state = global.CourtSideModels.createDemoData();
+          this.state.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
+        }
         await this._fbPushEntireLocalStateToCloud();
       } else {
         const cloudTeam = teamSnap.data();
@@ -637,11 +682,27 @@
         joinedAt: fsMod.serverTimestamp()
       }, { merge: true });
 
-      // Attach live snapshot listeners
+      // Attach live snapshot listeners and track initial load so new devices don't flash empty/demo data
+      const initialPromises = [];
       const attach = (colName, handler) => {
+        let settled = false;
+        let resolveInit;
+        const initPromise = new Promise((res) => { resolveInit = res; });
+        initialPromises.push(initPromise);
+        const done = () => {
+          if (!settled) {
+            settled = true;
+            resolveInit();
+          }
+        };
+
         const q = fsMod.collection(db, "teams", cleanTeamId, colName);
-        const unsub = fsMod.onSnapshot(q, handler, (err) => {
+        const unsub = fsMod.onSnapshot(q, (snap) => {
+          handler(snap);
+          done();
+        }, (err) => {
           console.warn(`Firestore listener (${colName}):`, err.message);
+          done();
         });
         this.fb.unsubs.push(unsub);
       };
@@ -695,8 +756,15 @@
 
       this._fbAttachCaptainContactListeners();
 
+      // Wait for initial collection snapshots (capped at 6s so slow networks never hang)
+      await Promise.race([
+        Promise.all(initialPromises),
+        new Promise((res) => setTimeout(res, 6000))
+      ]);
+
       this.mode = "firebase";
       this.firebaseError = null;
+      this.persistLocal();
       this.notify();
     }
 
