@@ -506,8 +506,8 @@
     const ev = evaluateMatchScore(match, season);
     const byId = Object.fromEntries((players || []).map((p) => [p.id, p]));
     const lines = [];
-    lines.push(`🎾 ${teamName || "USTA Team"} vs ${match.opponent}${ev.teamScore ? ` — ${ev.teamScore}` : ""}`);
-    lines.push(`📅 ${formatMatchDate(match.date)} (${match.homeAway || "Home"})${match.location ? ` • ${match.location}` : ""}`);
+    lines.push(`${teamName || "USTA Team"} vs ${match.opponent}${ev.teamScore ? ` - ${ev.teamScore}` : ""}`);
+    lines.push(`${formatMatchDate(match.date)} (${match.homeAway || "Home"})${match.location ? ` - ${match.location}` : ""}`);
     lines.push("");
     ev.slots.forEach((slot) => {
       const defaulted = isCourtDefaulted(match, slot.key);

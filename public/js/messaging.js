@@ -23,14 +23,14 @@
     const lines = [];
 
     if (opts.forOpposingCaptain) {
-      lines.push(`USTA Lineup — ${teamName}`);
+      lines.push(`USTA Lineup - ${teamName}`);
       lines.push(`${dateStr} at ${timeStr} vs ${match.opponent}`);
     } else {
-      lines.push(`🎾 ${teamName} — Match Lineup`);
-      lines.push(`📅 ${dateStr} — ${warmupStr} warm-up (${timeStr} match) vs ${match.opponent} (${(match.homeAway || "Home").toUpperCase()})`);
+      lines.push(`Lineup vs ${match.opponent} (${(match.homeAway || "Home").toUpperCase()})`);
+      lines.push(`${dateStr} - ${warmupStr} warm-up (${timeStr} match)`);
       if (match.location) {
-        const addr = match.address ? ` — ${match.address}` : "";
-        lines.push(`📍 ${match.location}${addr}`);
+        const addr = match.address ? ` - ${match.address}` : "";
+        lines.push(`${match.location}${addr}`);
       }
       lines.push(`Format: ${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles`);
     }
@@ -63,7 +63,7 @@
         lines.push(`Notes: ${match.notes}`);
       }
       lines.push("");
-      lines.push("Please reply to confirm you're good to go!");
+      lines.push("Reply to confirm.");
     }
 
     return lines.join("\n");
@@ -118,8 +118,8 @@
 
       if (templateId === "availability") {
         const matchLines = nextList.length
-          ? nextList.map((m) => `• ${M.formatMatchDate(m.date)} ${M.formatWarmupTime12h(m.time)} warm-up (${M.formatTime12h(m.time)} match) vs ${m.opponent} (${m.homeAway})`).join("\n")
-          : "• Upcoming matches on the schedule";
+          ? nextList.map((m) => `- ${M.formatMatchDate(m.date)} ${M.formatWarmupTime12h(m.time)} warm-up (${M.formatTime12h(m.time)} match) vs ${m.opponent} (${m.homeAway})`).join("\n")
+          : "- Upcoming matches on the schedule";
         const targetMatch = match || nextList[0] || null;
         const defaultExcludedIds = [];
         if (targetMatch) {
@@ -134,7 +134,7 @@
           title: "Availability Check-In",
           recipients,
           defaultExcludedIds,
-          body: `Hey ${teamName}! Please update your availability for our upcoming matches so I can lock in lineups:\n\n${matchLines}\n\nUpdate here: ${shareUrl}\nThanks!`
+          body: `Please update your availability for upcoming matches:\n\n${matchLines}\n\n${shareUrl}`
         };
       }
 
@@ -143,7 +143,7 @@
         return {
           title: "Match Day Reminder",
           recipients,
-          body: `Reminder for ${teamName}: ${M.formatMatchDate(match.date)} — ${M.formatWarmupTime12h(match.time)} warm-up (${M.formatTime12h(match.time)} match) vs ${match.opponent} (${match.homeAway}) at ${match.location || "TBD"}${addr}.${match.notes ? `\n\n${match.notes}` : ""}`
+          body: `Match reminder: ${M.formatMatchDate(match.date)} - ${M.formatWarmupTime12h(match.time)} warm-up (${M.formatTime12h(match.time)} match) vs ${match.opponent} (${match.homeAway}) at ${match.location || "TBD"}${addr}.${match.notes ? `\n\n${match.notes}` : ""}`
         };
       }
 
@@ -151,14 +151,14 @@
         return {
           title: "Weather / Rain Delay Update",
           recipients,
-          body: `Weather update for ${teamName} (${M.formatMatchDate(match.date)} vs ${match.opponent}): Keeping an eye on the courts at ${match.location || "the facility"}. I'm in touch with the opposing captain and will text as soon as we have a final call.`
+          body: `Weather update (${M.formatMatchDate(match.date)} vs ${match.opponent}): Monitoring courts at ${match.location || "the facility"}. Will text once the opposing captain and I have a call.`
         };
       }
 
       return {
         title: "Custom Team Announcement",
         recipients,
-        body: `Hey ${teamName} — `
+        body: ""
       };
     }
 
@@ -170,7 +170,7 @@
         return {
           title: "Direct Player Text",
           recipients: target ? [target] : [],
-          body: `Hey ${firstName}! Quick check-in${matchInfo} — are you still good to play?`
+          body: `${firstName}, are you still good to play${matchInfo}?`
         };
       }
 
@@ -186,7 +186,7 @@
         return {
           title: "Sub / Backup Request",
           recipients: subCandidates,
-          body: `Hey everyone! We have an open spot for our ${M.formatMatchDate(match.date)} (${M.formatTime12h(match.time)}) match vs ${match.opponent} at ${match.location || "TBD"}. Any chance you can jump in? First to reply gets the court!`
+          body: `Open spot for ${M.formatMatchDate(match.date)} (${M.formatTime12h(match.time)}) vs ${match.opponent} at ${match.location || "TBD"}. Can anyone fill in?`
         };
       }
 
@@ -194,7 +194,7 @@
         return {
           title: "Lineup Confirmation Check",
           recipients: lineupPlayers,
-          body: `Hey lineup crew! Confirming everyone is still locked in for ${M.formatMatchDate(match.date)} at ${M.formatTime12h(match.time)} vs ${match.opponent} (${match.location || "TBD"}). Please give a quick thumbs up!`
+          body: `Confirming lineup for ${M.formatMatchDate(match.date)} (${M.formatWarmupTime12h(match.time)} warm-up / ${M.formatTime12h(match.time)} match) vs ${match.opponent} at ${match.location || "TBD"}. Reply to confirm.`
         };
       }
 
@@ -251,7 +251,7 @@
       return {
         title: "Exchange Lineups",
         recipients: oppAndTeamCaptains,
-        body: `Hi ${oppFirst}, here is our lineup for ${dateStr} (${timeStr}):\n\n${lineupBlock}\n\nReady to exchange whenever you are!`
+        body: `Hi ${oppFirst}, our lineup for ${dateStr} (${timeStr}):\n\n${lineupBlock}\n\nReady to exchange when you are.`
       };
     }
 
@@ -259,7 +259,7 @@
       return {
         title: "Weather / Reschedule Check",
         recipients: oppAndTeamCaptains,
-        body: `Hi ${oppFirst}, this is the captain of ${teamName}. Checking in on the weather forecast for our ${dateStr} (${timeStr}) match at ${match.location || "the courts"}. How are the courts looking on your end?`
+        body: `Hi ${oppFirst}, captain of ${teamName} here. Checking on court conditions for our ${dateStr} (${timeStr}) match at ${match.location || "the courts"}. How are things looking on your end?`
       };
     }
 
@@ -267,20 +267,20 @@
       return {
         title: "Post-Match Thank You",
         recipients: oppAndTeamCaptains,
-        body: `Hi ${oppFirst}, thanks for a great match today! I'll enter/confirm scores on TennisLink shortly. Good luck with the rest of your season!`
+        body: `Hi ${oppFirst}, thanks for the match today. I'll enter/confirm scores on TennisLink shortly.`
       };
     }
 
     // Default: Pre-match confirmation
     const isHome = !match || match.homeAway === "Home";
     const detailLine = isHome
-      ? `We'll have courts reserved at ${match ? (match.location || team.homeFacility || "our home facility") : "our home facility"} and new cans of balls ready.`
-      : `Just confirming court location (${match ? (match.location || "TBD") : "TBD"}), guest court fees if any, and warm-up court availability.`;
+      ? `Courts are reserved at ${match ? (match.location || team.homeFacility || "our home facility") : "our home facility"} and balls will be ready.`
+      : `Please confirm court location (${match ? (match.location || "TBD") : "TBD"}), any guest fees, and warm-up court availability.`;
 
     return {
       title: "Pre-Match Confirmation",
       recipients: oppAndTeamCaptains,
-      body: `Hi ${oppFirst}! This is the captain of ${teamName} confirming our USTA match on ${dateStr} at ${timeStr} (${match ? match.homeAway : "Home"} vs ${match ? match.opponent : "your team"}). ${detailLine} Looking forward to a fun match!`
+      body: `Hi ${oppFirst}, captain of ${teamName} here confirming our USTA match on ${dateStr} at ${timeStr} (${match ? match.homeAway : "Home"} vs ${match ? match.opponent : "your team"}). ${detailLine}`
     };
   }
 
