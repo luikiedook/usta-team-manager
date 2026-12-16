@@ -264,6 +264,22 @@
     }
 
     if (templateId === "opp_thanks" && match) {
+      const ev = M.evaluateMatchScore(match, season);
+      if (ev.courtsRecorded > 0) {
+        const scorecardBlock = M.formatScorecardText(match, season, players, teamName);
+        return {
+          title: "Post-Match Thank You",
+          recipients: oppAndTeamCaptains,
+          body: `Hi ${oppFirst}, thanks for the match today. Here are our recorded scores:\n\n${scorecardBlock}\n\nI'll enter/confirm scores on TennisLink shortly.`
+        };
+      }
+      if (ev.teamScore) {
+        return {
+          title: "Post-Match Thank You",
+          recipients: oppAndTeamCaptains,
+          body: `Hi ${oppFirst}, thanks for the match today (${ev.teamScore}). I'll enter/confirm scores on TennisLink shortly.`
+        };
+      }
       return {
         title: "Post-Match Thank You",
         recipients: oppAndTeamCaptains,
