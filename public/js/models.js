@@ -127,6 +127,84 @@
     return w24 ? formatTime12h(w24) : formatTime12h(timeStr);
   }
 
+  function formatCourtLabel(slotKey) {
+    const m = String(slotKey || "").match(/^(\d+)([SD])$/i);
+    if (!m) return String(slotKey || "");
+    return m[2].toUpperCase() === "S" ? `Singles ${m[1]}` : `Doubles ${m[1]}`;
+  }
+
+  function buildMapsUrl(location, address) {
+    const q = [location, address].map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+    if (!q) return "";
+    const ua = (global.navigator && global.navigator.userAgent) || "";
+    if (/iPhone|iPad|iPod|Macintosh/i.test(ua)) {
+      return `https://maps.apple.com/?q=${encodeURIComponent(q)}`;
+    }
+    return `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(q)}`;
+  }
+
+  function escapeIcsText(str) {
+    return String(str || "")
+      .replace(/\\/g, "\\\\")
+      .replace(/;/g, "\\;")
+      .replace(/,/g, "\\,")
+      .replace(/\r?\n/g, "\\n");
+  }
+
+  function buildIcsContent(matches, teamName) {
+    const list = (matches || []).filter((m) => m && m.date && /^\d{4}-\d{2}-\d{2}$/.test(m.date));
+    const stamp = new Date().toISOString().replace(/[-:]/g, "").replace(/\.\d+Z$/, "Z");
+    const lines = [
+      "BEGIN:VCALENDAR",
+      "VERSION:2.0",
+      "PRODID:-//CourtSide USTA//League Team Manager//EN",
+      "CALSCALE:GREGORIAN",
+      `X-WR-CALNAME:${escapeIcsText(teamName || "USTA Tennis")}`
+    ];
+
+    list.forEach((m) => {
+      const [yr, mo, dy] = m.date.split("-").map(Number);
+      const start24 = getWarmupTime24h(m.time) || "09:00";
+      const [sh, sm] = start24.split(":").map((n) => parseInt(n, 10) || 0);
+      const startDt = new Date(yr, mo - 1, dy, sh, sm, 0);
+      const endDt = new Date(startDt.getTime() + 150 * 60 * 1000); // 2.5 hrs (warm-up + match)
+      const fmtLocal = (d) =>
+        `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, "0")}${String(d.getDate()).padStart(2, "0")}T${String(d.getHours()).padStart(2, "0")}${String(d.getMinutes()).padStart(2, "0")}00`;
+
+      const loc = [m.location, m.address].map((s) => String(s || "").trim()).filter(Boolean).join(", ");
+      const descParts = [
+        `Warm-up: ${formatWarmupTime12h(m.time)} | Match: ${formatTime12h(m.time)}`,
+        `${m.homeAway || "Home"} vs ${m.opponent || "Opponent"}`
+      ];
+      if (m.notes) descParts.push(`Notes: ${m.notes}`);
+
+      lines.push("BEGIN:VEVENT");
+      lines.push(`UID:${escapeIcsText(m.id || uid("ev"))}@courtside-usta`);
+      lines.push(`DTSTAMP:${stamp}`);
+      lines.push(`DTSTART:${fmtLocal(startDt)}`);
+      lines.push(`DTEND:${fmtLocal(endDt)}`);
+      lines.push(`SUMMARY:${escapeIcsText(`USTA Tennis vs ${m.opponent || "TBD"} (${m.homeAway || "Home"})`)}`);
+      if (loc) lines.push(`LOCATION:${escapeIcsText(loc)}`);
+      lines.push(`DESCRIPTION:${escapeIcsText(descParts.join("\n"))}`);
+      lines.push("END:VEVENT");
+    });
+
+    lines.push("END:VCALENDAR");
+    return lines.join("\r\n");
+  }
+
+  function downloadIcsFile(matches, teamName, filename) {
+    const ics = buildIcsContent(matches, teamName);
+    const blob = new Blob([ics], { type: "text/calendar;charset=utf-8" });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = filename || "usta-tennis-schedule.ics";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+
   function normalizePhone(phone) {
     if (!phone) return "";
     return String(phone).replace(/[^\d+]/g, "");
@@ -859,6 +937,10 @@
     formatTime12h,
     getWarmupTime24h,
     formatWarmupTime12h,
+    formatCourtLabel,
+    buildMapsUrl,
+    buildIcsContent,
+    downloadIcsFile,
     normalizePhone,
     formatPhoneDisplay,
     DEFAULT_LINE_MARKER,

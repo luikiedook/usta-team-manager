@@ -3,11 +3,18 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#0B1F3A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="CourtSide USTA" />
   <title>CourtSide USTA — League Team Manager</title>
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=17" />
+  <link rel="stylesheet" href="css/styles.css?v=18" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -31,25 +38,25 @@
         </div>
 
         <div class="topbar-controls">
-          <label class="select-pill" title="Select your player profile to mark availability">
-            <span class="pill-label">Player</span>
-            <select id="playerIdentitySelect" aria-label="Who are you?"></select>
-          </label>
+          <button id="playerIdentityBtn" type="button" class="btn-player-pill" title="Switch who you are">
+            <span id="playerIdentityLabel">Pick Your Name</span>
+            <span class="pill-switch-hint">Change</span>
+          </button>
 
           <a id="headerUstaLink" class="btn-usta-link" href="https://tennislink.usta.com/Leagues/Main/StatsAndStandings.aspx?t=3&amp;par1=DB00BFE599E0E0531584EB0A7948AFAE6D1C&amp;par2=2027&amp;par3=11" target="_blank" rel="noopener noreferrer" title="Open USTA TennisLink Stats &amp; Standings">
             <span>USTA</span>
             <span aria-hidden="true">↗</span>
           </a>
 
-          <button id="captainModeBtn" type="button" class="btn-captain">
-            <span id="captainIcon" aria-hidden="true">🔒</span>
-            <span id="captainBtnLabel">Captain</span>
+          <button id="captainModeBtn" type="button" class="btn-captain unlocked" hidden>
+            <span aria-hidden="true">🔓</span>
+            <span>Captain ✓</span>
           </button>
         </div>
       </div>
 
       <!-- Desktop & Tablet Nav Bar -->
-      <nav class="nav-tabs" aria-label="Main navigation">
+      <nav id="desktopNav" class="nav-tabs" aria-label="Main navigation">
         <div class="nav-tabs-inner">
           <button type="button" class="nav-tab active" data-tab="schedule">
             <span class="tab-icon" aria-hidden="true">📅</span>
@@ -57,15 +64,15 @@
           </button>
           <button type="button" class="nav-tab" data-tab="lineup">
             <span class="tab-icon" aria-hidden="true">🎾</span>
-            <span>Match Center</span>
+            <span>Lineup &amp; Scores</span>
           </button>
           <button type="button" class="nav-tab" data-tab="scores">
             <span class="tab-icon" aria-hidden="true">🏆</span>
-            <span>Standings</span>
+            <span>Results</span>
           </button>
           <button type="button" class="nav-tab" data-tab="roster">
             <span class="tab-icon" aria-hidden="true">👥</span>
-            <span>Roster</span>
+            <span>Team</span>
           </button>
           <button type="button" class="nav-tab captain-only-tab" data-tab="messaging" hidden>
             <span class="tab-icon" aria-hidden="true">💬</span>
@@ -82,25 +89,34 @@
     <!-- Main View Container -->
     <main id="mainContent" class="main-content" tabindex="-1"></main>
 
+    <!-- Quiet App Footer (Home Screen Tip + Captain Login out of regular players' way) -->
+    <footer id="appFooter" class="app-footer">
+      <div class="app-footer-inner">
+        <button type="button" id="btnHomeScreenHelp" class="footer-link-btn">📱 Add to Phone Home Screen</button>
+        <span class="footer-sep" aria-hidden="true">•</span>
+        <button type="button" id="footerCaptainBtn" class="footer-link-btn">🔒 Captain Login</button>
+      </div>
+    </footer>
+
     <!-- Mobile Bottom Tab Bar -->
     <nav id="mobileNav" class="mobile-nav" aria-label="Mobile navigation">
       <button type="button" class="mobile-tab active" data-tab="schedule">
-        <span aria-hidden="true">📅</span><span>Schedule</span>
+        <span class="mobile-tab-icon" aria-hidden="true">📅</span><span>Schedule</span>
       </button>
       <button type="button" class="mobile-tab" data-tab="lineup">
-        <span aria-hidden="true">🎾</span><span>Match</span>
+        <span class="mobile-tab-icon" aria-hidden="true">🎾</span><span>Lineup</span>
       </button>
       <button type="button" class="mobile-tab" data-tab="scores">
-        <span aria-hidden="true">🏆</span><span>Standings</span>
+        <span class="mobile-tab-icon" aria-hidden="true">🏆</span><span>Results</span>
       </button>
       <button type="button" class="mobile-tab" data-tab="roster">
-        <span aria-hidden="true">👥</span><span>Roster</span>
+        <span class="mobile-tab-icon" aria-hidden="true">👥</span><span>Team</span>
       </button>
       <button type="button" class="mobile-tab captain-only-tab" data-tab="messaging" hidden>
-        <span aria-hidden="true">💬</span><span>Texts</span>
+        <span class="mobile-tab-icon" aria-hidden="true">💬</span><span>Texts</span>
       </button>
       <button type="button" class="mobile-tab captain-only-tab" data-tab="sync" hidden>
-        <span aria-hidden="true">⚙️</span><span>Admin</span>
+        <span class="mobile-tab-icon" aria-hidden="true">⚙️</span><span>Admin</span>
       </button>
     </nav>
   </div>
@@ -120,11 +136,11 @@
   <div id="toastRegion" class="toast-region" role="status" aria-live="polite"></div>
 
   <!-- Optional user-provided Firebase config (loaded safely if present) -->
-  <script src="js/firebase-config.js?v=17" onerror="void 0"></script>
-  <script defer src="js/models.js?v=17"></script>
-  <script defer src="js/storage.js?v=17"></script>
-  <script defer src="js/tennislink.js?v=17"></script>
-  <script defer src="js/messaging.js?v=17"></script>
-  <script defer src="js/app.js?v=17"></script>
+  <script src="js/firebase-config.js?v=18" onerror="void 0"></script>
+  <script defer src="js/models.js?v=18"></script>
+  <script defer src="js/storage.js?v=18"></script>
+  <script defer src="js/tennislink.js?v=18"></script>
+  <script defer src="js/messaging.js?v=18"></script>
+  <script defer src="js/app.js?v=18"></script>
 </body>
 </html>

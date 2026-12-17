@@ -22,9 +22,9 @@
   --border: #DCE3EC;
   --border-strong: #C5D1E0;
   --ink-900: #0F1D30;
-  --ink-700: #33465E;
-  --ink-500: #5B6E87;
-  --ink-400: #8093AB;
+  --ink-700: #283A50;
+  --ink-500: #43556C;
+  --ink-400: #60748E;
 
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -50,7 +50,7 @@ html, body {
 
 button, input, select, textarea {
   font-family: inherit;
-  font-size: 0.9375rem;
+  font-size: 1rem;
 }
 
 button {
@@ -191,6 +191,38 @@ button {
 .select-pill select option {
   background: var(--navy-900);
   color: #FFFFFF;
+}
+
+.btn-player-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
+  font-weight: 700;
+  font-size: 0.9rem;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.btn-player-pill:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.pill-switch-hint {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--volt);
+  opacity: 0.92;
+  padding-left: 6px;
+  border-left: 1px solid rgba(255, 255, 255, 0.24);
+}
+
+.btn-captain[hidden] {
+  display: none !important;
 }
 
 .btn-usta-link {
@@ -1091,13 +1123,20 @@ button {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  justify-content: center;
+  gap: 3px;
+  min-height: 54px;
   padding: 6px 4px;
   border: none;
   background: transparent;
   color: var(--ink-500);
-  font-size: 0.7rem;
+  font-size: 0.78rem;
   font-weight: 700;
+}
+
+.mobile-tab-icon {
+  font-size: 1.15rem;
+  line-height: 1;
 }
 
 .mobile-tab.active {
@@ -1248,13 +1287,15 @@ button {
 }
 
 .score-num {
-  width: 42px;
+  width: 50px;
+  height: 44px;
   padding: 6px 4px;
   text-align: center;
-  border: 1px solid var(--border-strong);
-  border-radius: 7px;
+  border: 1.5px solid var(--border-strong);
+  border-radius: 9px;
   background: #FFFFFF;
-  font-weight: 700;
+  font-size: 1.05rem;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
 }
 
@@ -1329,14 +1370,19 @@ button {
 }
 
 .avail-pill-btn {
-  padding: 7px 12px;
-  border-radius: 9px;
-  border: 1px solid var(--border-strong);
+  min-height: 46px;
+  padding: 9px 15px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border-strong);
   background: #F8FAFC;
-  color: var(--ink-700);
-  font-weight: 700;
-  font-size: 0.82rem;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
+  color: var(--ink-900);
+  font-weight: 800;
+  font-size: 0.95rem;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, transform 0.08s;
+}
+
+.avail-pill-btn:active {
+  transform: scale(0.98);
 }
 
 .avail-pill-btn:hover {
@@ -1369,15 +1415,15 @@ button {
 }
 
 .cell-note-btn {
-  width: 24px;
-  height: 26px;
-  padding: 0;
+  min-width: 32px;
+  height: 32px;
+  padding: 0 6px;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   background: transparent;
-  color: var(--ink-400);
-  font-size: 0.72rem;
-  opacity: 0.55;
+  color: var(--ink-500);
+  font-size: 0.82rem;
+  opacity: 0.7;
   transition: opacity 0.12s, background 0.12s;
 }
 
@@ -1528,6 +1574,249 @@ button {
 
 @keyframes spin {
   to { transform: rotate(360deg); }
+}
+
+/* Senior-Friendly Welcome "Tap Your Name" Screen */
+.welcome-card {
+  max-width: 640px;
+  margin: 12px auto 24px;
+  padding: 28px 22px;
+  text-align: center;
+}
+
+.welcome-title {
+  margin: 12px 0 6px;
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--navy-900);
+  letter-spacing: -0.02em;
+}
+
+.welcome-sub {
+  margin: 0 0 22px;
+  font-size: 1rem;
+  color: var(--ink-500);
+}
+
+.welcome-name-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  text-align: left;
+}
+
+.welcome-name-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 56px;
+  padding: 12px 16px;
+  border-radius: 12px;
+  border: 1.5px solid var(--border-strong);
+  background: #FFFFFF;
+  color: var(--ink-900);
+  font-size: 1.02rem;
+  font-weight: 800;
+  transition: background 0.12s, border-color 0.12s, transform 0.08s;
+}
+
+.welcome-name-btn:hover {
+  border-color: var(--court-blue);
+  background: #F2F7FF;
+}
+
+.welcome-name-btn.is-selected {
+  border-color: var(--court-blue);
+  background: var(--court-sky);
+  color: var(--court-blue);
+}
+
+.welcome-footer-actions {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: center;
+  gap: 18px;
+  flex-wrap: wrap;
+}
+
+/* "Am I Playing This Week?" Callout inside Next Match Hero */
+.playing-callout {
+  margin: 12px 0 14px;
+  padding: 12px 15px;
+  border-radius: 12px;
+  font-size: 0.98rem;
+  line-height: 1.4;
+}
+
+.playing-callout.is-playing {
+  background: var(--volt);
+  color: var(--volt-ink);
+  font-weight: 700;
+}
+
+.playing-callout.is-not-playing {
+  background: rgba(255, 255, 255, 0.13);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #FFFFFF;
+}
+
+.hero-toggle-large {
+  min-height: 48px;
+  font-size: 0.96rem !important;
+  font-weight: 800 !important;
+}
+
+/* Unified Schedule + Availability Match Card */
+.unified-match-card {
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-md);
+  background: #FFFFFF;
+  padding: 16px;
+  display: grid;
+  gap: 12px;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+
+.unified-match-card:hover {
+  border-color: var(--court-blue);
+  box-shadow: 0 3px 12px rgba(22, 78, 148, 0.08);
+}
+
+.unified-match-top {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.unified-avail-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid #EDF1F7;
+}
+
+.avail-3grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(84px, 1fr));
+  gap: 8px;
+  flex: 1;
+  max-width: 380px;
+}
+
+.btn-note-labeled {
+  min-height: 46px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  border: 1.5px solid var(--border);
+  background: #FFFFFF;
+  color: var(--ink-700);
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+.btn-note-labeled.has-note {
+  background: #EEF4FC;
+  border-color: #B4CEEE;
+  color: var(--court-blue);
+}
+
+.saved-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--green-bg);
+  color: var(--green);
+  border: 1px solid #B5E4CC;
+  font-size: 0.82rem;
+  font-weight: 800;
+  animation: toastIn 0.18s ease-out;
+}
+
+.hero-saved-pill {
+  background: rgba(212, 242, 56, 0.22);
+  color: var(--volt);
+  border-color: rgba(212, 242, 56, 0.5);
+}
+
+.maps-inline-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--court-blue);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.hero-match .maps-inline-link {
+  color: var(--volt);
+}
+
+/* Highlighted "Your Court" on Scorecard */
+.scorecard-court.is-my-court {
+  border: 2px solid var(--court-blue);
+  box-shadow: 0 4px 14px rgba(22, 78, 148, 0.12);
+}
+
+/* Quiet App Footer */
+.app-footer {
+  max-width: 1240px;
+  margin: 0 auto;
+  padding: 6px 20px 96px;
+}
+
+.app-footer-inner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  font-size: 0.86rem;
+  color: var(--ink-500);
+}
+
+.footer-link-btn {
+  background: transparent;
+  border: none;
+  padding: 8px 10px;
+  border-radius: 8px;
+  color: var(--ink-500);
+  font-size: 0.88rem;
+  font-weight: 700;
+}
+
+.footer-link-btn:hover {
+  background: #E6EDF6;
+  color: var(--navy-900);
+}
+
+.footer-sep {
+  opacity: 0.45;
+}
+
+@media (max-width: 540px) {
+  .welcome-name-grid {
+    grid-template-columns: 1fr;
+  }
+  .avail-3grid {
+    max-width: 100%;
+    width: 100%;
+  }
+  .main-content {
+    padding-bottom: 24px;
+  }
 }
 
 @media (max-width: 920px) {

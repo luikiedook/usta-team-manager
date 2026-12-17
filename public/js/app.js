@@ -14,6 +14,9 @@
     scoreMatchId: "",
     matchSubTab: "lineup", // "availability" | "lineup" | "scores"
     availViewMode: "auto", // "auto" | "my" | "grid"
+    scheduleFilter: "upcoming", // "upcoming" | "past"
+    skippedWelcome: false,
+    savedMatchIds: {}, // matchId -> timestamp for inline "Saved ✓" badge
     lineupOpts: {
       includeRatings: false,
       includeNotes: true,
@@ -216,8 +219,161 @@
     return ui.session.isCaptainUnlocked ? "grid" : "my";
   }
 
+  function markMatchSaved(matchId) {
+    if (!matchId) return;
+    if (ui.savedMatchIds[matchId]) {
+      clearTimeout(ui.savedMatchIds[matchId]);
+    }
+    ui.savedMatchIds[matchId] = setTimeout(() => {
+      delete ui.savedMatchIds[matchId];
+      if (!ui.isLoading) renderMain();
+    }, 3500);
+  }
+
+  function shouldShowWelcomeScreen() {
+    return Boolean(
+      !ui.isLoading &&
+      store.state &&
+      Array.isArray(store.state.players) &&
+      store.state.players.length > 0 &&
+      !ui.session.currentPlayerId &&
+      !ui.session.isCaptainUnlocked &&
+      !ui.skippedWelcome
+    );
+  }
+
+  function openPlayerPickerDialog() {
+    const players = (store.state ? store.state.players : [])
+      .filter((p) => p.active !== false)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const currentId = ui.session.currentPlayerId;
+
+    openDialog(
+      "Who are you?",
+      `<p class="section-sub" style="margin:0 0 14px;font-size:0.95rem">Tap your name below. Your phone will remember you automatically.</p>
+       <div class="welcome-name-grid">
+         ${players
+           .map(
+             (p) =>
+               `<button type="button" class="welcome-name-btn ${p.id === currentId ? "is-selected" : ""}" data-pick-player="${esc(p.id)}">
+                 <span>${esc(p.name)}</span>
+                 ${p.id === currentId ? `<span class="badge badge-home">You</span>` : ""}
+               </button>`
+           )
+           .join("")}
+       </div>
+       ${
+         currentId
+           ? `<div style="margin-top:16px;text-align:center">
+               <button type="button" class="footer-link-btn" id="btnClearIdentity">Clear selected player</button>
+             </div>`
+           : ""
+       }`,
+      (body) => {
+        body.querySelectorAll("[data-pick-player]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            ui.session.currentPlayerId = btn.getAttribute("data-pick-player");
+            ui.skippedWelcome = false;
+            store.saveSession(ui.session);
+            closeDialog();
+            const chosen = players.find((p) => p.id === ui.session.currentPlayerId);
+            showToast(chosen ? `Signed in as ${chosen.name}` : "Player selected");
+            renderAll();
+          });
+        });
+        const clr = body.querySelector("#btnClearIdentity");
+        if (clr) {
+          clr.addEventListener("click", () => {
+            ui.session.currentPlayerId = "";
+            ui.skippedWelcome = true;
+            store.saveSession(ui.session);
+            closeDialog();
+            renderAll();
+          });
+        }
+      }
+    );
+  }
+
+  function openHomeScreenHelpDialog() {
+    openDialog(
+      "Add to Your Phone Home Screen",
+      `<p style="margin:0 0 14px;font-size:0.96rem;color:var(--ink-700)">
+         Save this page to your phone so you can open your tennis schedule in 1 tap—no more searching through old text messages.
+       </p>
+       <div style="display:grid;gap:12px">
+         <div class="callout">
+           <strong style="display:block;margin-bottom:4px;font-size:0.96rem">iPhone (Safari)</strong>
+           <ol style="margin:0;padding-left:20px;line-height:1.6">
+             <li>Tap the <strong>Share</strong> icon (square with an arrow pointing up) at the bottom of your screen.</li>
+             <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
+             <li>Tap <strong>Add</strong> in the top-right corner.</li>
+           </ol>
+         </div>
+         <div class="callout">
+           <strong style="display:block;margin-bottom:4px;font-size:0.96rem">Android (Chrome)</strong>
+           <ol style="margin:0;padding-left:20px;line-height:1.6">
+             <li>Tap the <strong>Menu (⋮)</strong> button in the top-right corner.</li>
+             <li>Tap <strong>Add to Home screen</strong> (or <strong>Install app</strong>).</li>
+             <li>Tap <strong>Add</strong> to confirm.</li>
+           </ol>
+         </div>
+       </div>
+       <div class="btn-row" style="justify-content:flex-end;margin-top:16px">
+         <button type="button" class="btn btn-primary" data-close-dlg>Got It</button>
+       </div>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+      }
+    );
+  }
+
+  function renderWelcomeView() {
+    const s = store.state;
+    const players = s.players
+      .filter((p) => p.active !== false)
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+
+    return `
+      <section class="card welcome-card">
+        <div style="display:grid;place-items:center">
+          <div class="brand-mark" style="width:56px;height:56px;background:var(--navy-900);border-radius:16px" aria-hidden="true">
+            <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
+              <circle cx="12" cy="12" r="10" fill="#D4F238" stroke="#0B1F3A" stroke-width="1.5"/>
+              <path d="M4.8 6.8C7.5 8.5 9 10.6 9 12C9 13.4 7.5 15.5 4.8 17.2" stroke="#0B1F3A" stroke-width="1.7" stroke-linecap="round"/>
+              <path d="M19.2 6.8C16.5 8.5 15 10.6 15 12C15 13.4 16.5 15.5 19.2 17.2" stroke="#0B1F3A" stroke-width="1.7" stroke-linecap="round"/>
+            </svg>
+          </div>
+        </div>
+        <h2 class="welcome-title">Welcome to ${esc(s.team.name || "CourtSide USTA")}</h2>
+        <p class="welcome-sub">Tap your name below to see your schedule and mark availability.<br/>Your phone will remember you—no password needed.</p>
+        <div class="welcome-name-grid">
+          ${players
+            .map(
+              (p) =>
+                `<button type="button" class="welcome-name-btn" data-welcome-pick="${esc(p.id)}">
+                  <span>${esc(p.name)}</span>
+                  <span style="color:var(--ink-400);font-size:0.9rem" aria-hidden="true">→</span>
+                </button>`
+            )
+            .join("")}
+        </div>
+        <div class="welcome-footer-actions">
+          <button type="button" class="footer-link-btn" id="btnWelcomeSkip">Browse without picking a name</button>
+          <button type="button" class="footer-link-btn" id="btnWelcomeCaptain">🔒 Captain Login</button>
+        </div>
+      </section>
+    `;
+  }
+
   // ---- Header Render ----
   function renderHeader() {
+    const desktopNav = document.getElementById("desktopNav");
+    const mobileNav = document.getElementById("mobileNav");
+    const appFooter = document.getElementById("appFooter");
+
     if (ui.isLoading && !store.state) {
       document.getElementById("headerTeamName").textContent = "CourtSide USTA";
       document.getElementById("headerFlight").textContent = "Loading team...";
@@ -226,6 +382,7 @@
     const s = store.state;
     const season = getActiveSeason();
     const isCap = ui.session.isCaptainUnlocked;
+    const isWelcome = shouldShowWelcomeScreen();
 
     // Never leave a locked user stranded on a captain-only tab
     if (!isCap && (ui.activeTab === "messaging" || ui.activeTab === "sync")) {
@@ -237,79 +394,73 @@
       ? `${season.name} • ${season.flight || `${season.singlesCount}S / ${season.doublesCount}D`}`
       : (ui.isLoading ? "Loading team..." : "USTA League Team");
 
-    const playerSel = document.getElementById("playerIdentitySelect");
-    playerSel.innerHTML =
-      `<option value="">Who are you?</option>` +
-      s.players
-        .slice()
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map(
-          (p) =>
-            `<option value="${esc(p.id)}" ${p.id === ui.session.currentPlayerId ? "selected" : ""}>${esc(p.name)}</option>`
-        )
-        .join("");
+    const mePlayer = s.players.find((p) => p.id === ui.session.currentPlayerId);
+    const idBtn = document.getElementById("playerIdentityBtn");
+    const idLabel = document.getElementById("playerIdentityLabel");
+    if (idBtn && idLabel) {
+      idBtn.hidden = isWelcome || ui.isLoading;
+      idLabel.textContent = mePlayer ? `Hi, ${mePlayer.name.split(" ")[0]}` : "Pick Your Name";
+    }
 
     const ustaLink = document.getElementById("headerUstaLink");
     if (ustaLink) {
       ustaLink.href = getUstaPageUrl();
     }
 
+    // Header Captain pill ONLY visible when Captain Mode is actively unlocked;
+    // regular players see Captain Login quietly in the page footer.
     const capBtn = document.getElementById("captainModeBtn");
-    const capIcon = document.getElementById("captainIcon");
-    const capLabel = document.getElementById("captainBtnLabel");
-    if (isCap) {
-      capBtn.classList.add("unlocked");
-      capIcon.textContent = "🔓";
-      capLabel.textContent = "Captain ✓";
-    } else {
-      capBtn.classList.remove("unlocked");
-      capIcon.textContent = "🔒";
-      capLabel.textContent = "Captain";
+    if (capBtn) {
+      capBtn.hidden = !isCap;
     }
+
+    const footerCapBtn = document.getElementById("footerCaptainBtn");
+    if (footerCapBtn) {
+      footerCapBtn.textContent = isCap ? "🔓 Lock Captain Mode" : "🔒 Captain Login";
+    }
+
+    // Show/hide nav bars cleanly on Welcome screen
+    if (desktopNav) desktopNav.hidden = isWelcome;
+    if (mobileNav) {
+      mobileNav.hidden = isWelcome;
+      mobileNav.classList.toggle("has-captain-tabs", isCap);
+    }
+    if (appFooter) appFooter.hidden = isWelcome;
 
     // Show or hide captain-only tabs cleanly
     document.querySelectorAll(".captain-only-tab").forEach((el) => {
       el.hidden = !isCap;
     });
-    const mobileNav = document.getElementById("mobileNav");
-    if (mobileNav) {
-      mobileNav.classList.toggle("has-captain-tabs", isCap);
-    }
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
       btn.classList.toggle("active", btn.getAttribute("data-tab") === ui.activeTab);
     });
   }
 
-  // ---- Tab 1: Schedule & Availability ----
+  // ---- Tab 1: Unified Schedule & Availability ----
   function renderScheduleView() {
     const season = getActiveSeason();
     const matches = getSeasonMatches();
-    const upcoming = getUpcomingMatches();
-    const nextMatch = upcoming[0] || null;
+    const upcomingMatches = matches.filter((m) => m.status !== "completed");
+    const pastMatches = matches.filter((m) => m.status === "completed").slice().reverse();
+    const nextMatch = upcomingMatches[0] || null;
     const players = store.state.players.filter((p) => p.active !== false);
     const isCap = ui.session.isCaptainUnlocked;
     const meId = ui.session.currentPlayerId;
     const mePlayer = players.find((p) => p.id === meId);
     const availMode = getEffectiveAvailViewMode();
 
-    // First-visit inline identity banner
-    const identityBannerHtml = !mePlayer
-      ? `<div class="identity-banner">
-          <div>
-            <strong>👋 Welcome!</strong> Pick your name once to mark your availability in 1 tap:
-          </div>
-          <select id="inlinePlayerSelect" class="select" style="width:auto;min-width:210px" aria-label="Select your name">
-            <option value="">Select your name...</option>
-            ${players
-              .slice()
-              .sort((a, b) => a.name.localeCompare(b.name))
-              .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
-              .join("")}
-          </select>
-        </div>`
-      : "";
+    // Non-responder count for next upcoming match (Captain nudge shortcut)
+    let nonRespondersCount = 0;
+    if (nextMatch) {
+      players.forEach((p) => {
+        if (p.isCaptain) return;
+        const av = store.state.availability[`${nextMatch.id}_${p.id}`];
+        if (!av || !av.status || av.status === "pending") nonRespondersCount++;
+      });
+    }
 
+    // Next Match Hero Card with prominent "Am I Playing This Week?" callout
     let heroHtml = "";
     if (nextMatch) {
       const fmt = M.getMatchFormat(nextMatch, season);
@@ -329,191 +480,80 @@
       const myAv = meId ? store.state.availability[`${nextMatch.id}_${meId}`] : null;
       const mySt = myAv ? myAv.status : "pending";
       const myCourt = meId ? getPlayerCourtInMatch(nextMatch, meId) : null;
+      const heroMapsUrl = M.buildMapsUrl(nextMatch.location, nextMatch.address);
+      const heroSaved = Boolean(ui.savedMatchIds[nextMatch.id]);
+
+      let playingBannerHtml = "";
+      if (mePlayer) {
+        if (myCourt) {
+          const courtFull = M.formatCourtLabel(myCourt.key);
+          const withText = myCourt.partnerName ? ` with <strong>${esc(myCourt.partnerName)}</strong>` : "";
+          playingBannerHtml = `
+            <div class="playing-callout is-playing">
+              🎾 You are playing <strong>${esc(courtFull)}</strong>${withText} — Arrive at <strong>${esc(M.formatWarmupTime12h(nextMatch.time))}</strong> for warm-up.
+            </div>`;
+        } else if (assignedCount > 0) {
+          const subNote = mySt === "available" ? " (marked available as sub)" : "";
+          playingBannerHtml = `
+            <div class="playing-callout is-not-playing">
+              You are <strong>not in this week's lineup</strong>${subNote}.
+            </div>`;
+        } else {
+          playingBannerHtml = `
+            <div class="playing-callout is-not-playing">
+              Lineup not posted yet — tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> below so your captain knows you can play.
+            </div>`;
+        }
+      }
 
       heroHtml = `
         <section class="card hero-match">
           <div class="hero-eyebrow">
             <span>Next Match</span>
             <span class="badge ${nextMatch.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(nextMatch.homeAway.toUpperCase())}</span>
-            <span class="badge badge-format">${fmt.singlesCount}S / ${fmt.doublesCount}D (${needed} spots)</span>
-            ${myCourt ? `<span class="badge badge-ntrp">You're playing ${esc(myCourt.key)}${myCourt.partnerName ? ` w/ ${esc(myCourt.partnerName.split(" ")[0])}` : ""}</span>` : ""}
+            <span class="badge badge-format">${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</span>
           </div>
           <div class="hero-grid">
-            <div>
+            <div style="flex:1;min-width:250px">
               <h2 class="hero-opponent">vs ${esc(nextMatch.opponent)}</h2>
               <div class="hero-details">
-                <span>📅 ${esc(M.formatMatchDateFull(nextMatch.date))} at <strong>${esc(M.formatWarmupTime12h(nextMatch.time))}</strong> <span style="opacity:0.8">(warm-up; ${esc(M.formatTime12h(nextMatch.time))} match)</span></span>
-                <span>📍 ${esc(nextMatch.location || "Location TBD")}${nextMatch.address ? ` (${esc(nextMatch.address)})` : ""}</span>
+                <span>📅 <strong>${esc(M.formatMatchDateFull(nextMatch.date))}</strong> • Warm-up <strong>${esc(M.formatWarmupTime12h(nextMatch.time))}</strong> (${esc(M.formatTime12h(nextMatch.time))} match)</span>
+                <span>📍 ${
+                  heroMapsUrl
+                    ? `<a class="maps-inline-link" href="${esc(heroMapsUrl)}" target="_blank" rel="noopener noreferrer">${esc(nextMatch.location || nextMatch.address)} — Directions ↗</a>`
+                    : esc(nextMatch.location || "Location TBD")
+                }</span>
               </div>
+              ${playingBannerHtml}
               <div class="hero-stats">
-                <span class="hero-stat-pill">✅ ${availCount} In</span>
+                <span class="hero-stat-pill">✅ ${availCount} Yes</span>
                 <span class="hero-stat-pill">🤔 ${maybeCount} Maybe</span>
-                <span class="hero-stat-pill">❌ ${outCount} Out</span>
+                <span class="hero-stat-pill">❌ ${outCount} No</span>
                 <span class="hero-stat-pill">🎾 Lineup: ${assignedCount}/${needed}</span>
+              </div>
+              <div class="btn-row" style="margin-top:12px">
+                <button type="button" class="btn btn-sm" data-open-match="${esc(nextMatch.id)}|lineup">View Lineup &amp; Scores →</button>
+                <button type="button" class="btn btn-sm" data-cal-match="${esc(nextMatch.id)}">📅 + Calendar</button>
               </div>
             </div>
 
             <div class="hero-quick-avail">
-              <div class="hero-quick-label">
-                ${mePlayer ? `Your availability (${esc(mePlayer.name.split(" ")[0])}):` : "Mark your availability:"}
+              <div class="hero-quick-label" style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                <span>${mePlayer ? `Can you play, ${esc(mePlayer.name.split(" ")[0])}?` : "Can you play?"}</span>
+                ${heroSaved ? `<span class="saved-pill hero-saved-pill">Saved ✓</span>` : ""}
               </div>
               ${
                 mePlayer
                   ? `<div class="avail-btn-group">
-                      <button type="button" class="avail-toggle ${mySt === "available" ? "is-available" : ""}" data-hero-avail="available" data-match-id="${esc(nextMatch.id)}">✓ In</button>
-                      <button type="button" class="avail-toggle ${mySt === "maybe" ? "is-maybe" : ""}" data-hero-avail="maybe" data-match-id="${esc(nextMatch.id)}">? Maybe</button>
-                      <button type="button" class="avail-toggle ${mySt === "unavailable" ? "is-unavailable" : ""}" data-hero-avail="unavailable" data-match-id="${esc(nextMatch.id)}">✕ Out</button>
+                      <button type="button" class="avail-toggle hero-toggle-large ${mySt === "available" ? "is-available" : ""}" data-hero-avail="available" data-match-id="${esc(nextMatch.id)}">✓ Yes</button>
+                      <button type="button" class="avail-toggle hero-toggle-large ${mySt === "maybe" ? "is-maybe" : ""}" data-hero-avail="maybe" data-match-id="${esc(nextMatch.id)}">? Maybe</button>
+                      <button type="button" class="avail-toggle hero-toggle-large ${mySt === "unavailable" ? "is-unavailable" : ""}" data-hero-avail="unavailable" data-match-id="${esc(nextMatch.id)}">✕ No</button>
                     </div>`
-                  : `<div style="font-size:0.82rem;color:#DCE8F7">Pick your name above to respond in 1 tap.</div>`
+                  : `<button type="button" class="btn btn-volt" style="width:100%" id="btnHeroPickName">Tap to Pick Your Name</button>`
               }
             </div>
           </div>
         </section>`;
-    }
-
-    // Availability Section (Personal "My Availability" cards OR full "Team Grid")
-    const matrixMatches = matches.filter((m) => m.status !== "completed");
-    const gridMatches = matrixMatches.length ? matrixMatches : matches;
-
-    let availabilityBodyHtml = "";
-    if (!gridMatches.length) {
-      availabilityBodyHtml = `<div class="callout">Add upcoming matches to start tracking player availability.</div>`;
-    } else if (availMode === "my") {
-      if (!mePlayer) {
-        availabilityBodyHtml = `
-          <div class="callout">
-            Select your name in the banner above (or top bar) to see your personal match checklist, or switch to <strong>Team Grid</strong> to view the whole team.
-          </div>`;
-      } else {
-        const myCards = gridMatches
-          .map((m) => {
-            const av = store.state.availability[`${m.id}_${mePlayer.id}`];
-            const st = av ? av.status : "pending";
-            const note = av ? av.note : "";
-            const court = getPlayerCourtInMatch(m, mePlayer.id);
-            return `
-              <div class="my-avail-card">
-                <div style="min-width:190px;flex:1">
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-weight:800">
-                    <span class="tabular">${esc(M.formatMatchDate(m.date))}</span>
-                    <span>vs ${esc(m.opponent)}</span>
-                    <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
-                    ${court ? `<span class="badge badge-ntrp">Playing ${esc(court.key)}</span>` : ""}
-                  </div>
-                  <div style="font-size:0.82rem;color:var(--ink-500);margin-top:3px">
-                    ⏰ <strong>${esc(M.formatWarmupTime12h(m.time))}</strong> warm-up • 📍 ${esc(m.location || "TBD")}
-                    ${note ? ` • <em>📝 ${esc(note)}</em>` : ""}
-                  </div>
-                </div>
-                <div class="my-avail-actions">
-                  <button type="button" class="avail-pill-btn ${st === "available" ? "active-available" : ""}" data-my-avail="${esc(m.id)}|available">✓ In</button>
-                  <button type="button" class="avail-pill-btn ${st === "maybe" ? "active-maybe" : ""}" data-my-avail="${esc(m.id)}|maybe">? Maybe</button>
-                  <button type="button" class="avail-pill-btn ${st === "unavailable" ? "active-unavailable" : ""}" data-my-avail="${esc(m.id)}|unavailable">✕ Out</button>
-                  <button type="button" class="cell-note-btn ${note ? "has-note" : ""}" data-note-avail="${esc(m.id)}|${esc(mePlayer.id)}" title="${note ? `Edit note: ${note}` : "Add optional note"}">📝</button>
-                </div>
-              </div>`;
-          })
-          .join("");
-        availabilityBodyHtml = `<div class="my-avail-list">${myCards}</div>`;
-      }
-    } else {
-      const matrixHeaderCols = gridMatches
-        .map((m) => {
-          const fmt = M.getMatchFormat(m, season);
-          const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
-          return `
-            <th>
-              <div class="tabular">${esc(M.formatMatchDate(m.date))}</div>
-              <div class="tabular" style="font-size:0.72rem;color:var(--court-blue);font-weight:700">${esc(M.formatWarmupTime12h(m.time))}</div>
-              <div style="font-size:0.73rem;color:var(--ink-500);font-weight:600;max-width:115px;overflow:hidden;text-overflow:ellipsis;margin:0 auto">${esc(m.opponent)}</div>
-              <div style="font-size:0.68rem;color:var(--ink-400)">${esc(m.homeAway)} • ${needed} needed</div>
-            </th>`;
-        })
-        .join("");
-
-      const matrixBodyRows = players
-        .slice()
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((p) => {
-          const isMe = p.id === meId;
-          const cells = gridMatches
-            .map((m) => {
-              const av = store.state.availability[`${m.id}_${p.id}`];
-              const st = av ? av.status : "pending";
-              const note = av ? av.note : "";
-              const labelMap = { available: "✓ In", maybe: "? Maybe", unavailable: "✕ Out", pending: "— Set" };
-              const isAssigned = M.getAssignedPlayerIds(m).has(p.id);
-              const title = [
-                `${p.name} — tap to cycle status`,
-                isAssigned ? "Assigned to lineup" : "",
-                note ? `Note: ${note}` : ""
-              ]
-                .filter(Boolean)
-                .join(" | ");
-              return `
-                <td>
-                  <div class="cell-avail-wrap">
-                    <button type="button"
-                      class="avail-cell-btn status-${st}"
-                      title="${esc(title)}"
-                      data-cell-cycle="${esc(m.id)}|${esc(p.id)}">
-                      ${isAssigned ? '<span class="cell-lineup-dot" title="In lineup"></span>' : ""}
-                      <span>${labelMap[st]}</span>
-                    </button>
-                    <button type="button"
-                      class="cell-note-btn ${note ? "has-note" : ""}"
-                      title="${note ? `Note: ${note}` : "Add/edit note"}"
-                      data-note-avail="${esc(m.id)}|${esc(p.id)}">📝</button>
-                  </div>
-                </td>`;
-            })
-            .join("");
-
-          return `
-            <tr class="${isMe ? "is-me" : ""}">
-              <td>
-                <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-                  <span style="font-weight:700">${esc(p.name)}</span>
-                  <span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>
-                </div>
-              </td>
-              ${cells}
-            </tr>`;
-        })
-        .join("");
-
-      const matrixFooterCells = gridMatches
-        .map((m) => {
-          const fmt = M.getMatchFormat(m, season);
-          const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
-          let yes = 0;
-          players.forEach((p) => {
-            const av = store.state.availability[`${m.id}_${p.id}`];
-            if (av && av.status === "available") yes++;
-          });
-          const ok = yes >= needed;
-          return `<td class="tabular" style="color:${ok ? "var(--green)" : "var(--clay)"}">${yes} / ${needed}</td>`;
-        })
-        .join("");
-
-      availabilityBodyHtml = `
-        <div class="matrix-wrap">
-          <table class="matrix-table">
-            <thead>
-              <tr>
-                <th>Player (${players.length})</th>
-                ${matrixHeaderCols}
-              </tr>
-            </thead>
-            <tbody>${matrixBodyRows}</tbody>
-            <tfoot>
-              <tr>
-                <td>Available / Needed</td>
-                ${matrixFooterCells}
-              </tr>
-            </tfoot>
-          </table>
-        </div>`;
     }
 
     const seasonSwitcherHtml =
@@ -531,8 +571,140 @@
           </label>`
         : "";
 
-    const matchRowsHtml = matches.length
-      ? matches
+    // Unified Schedule & Availability Body ("My Schedule" cards OR "Team Grid" matrix)
+    const gridMatches = upcomingMatches.length ? upcomingMatches : matches;
+    let bodyHtml = "";
+
+    if (availMode === "grid") {
+      if (!gridMatches.length) {
+        bodyHtml = `<div class="callout">No matches in ${esc(season.name)} yet.${isCap ? " Add matches manually or import from Admin." : ""}</div>`;
+      } else {
+        const matrixHeaderCols = gridMatches
+          .map((m) => {
+            const fmt = M.getMatchFormat(m, season);
+            const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+            return `
+              <th style="cursor:pointer" data-open-match="${esc(m.id)}|lineup" title="Open lineup for vs ${esc(m.opponent)}">
+                <div class="tabular">${esc(M.formatMatchDate(m.date))}</div>
+                <div class="tabular" style="font-size:0.74rem;color:var(--court-blue);font-weight:700">${esc(M.formatWarmupTime12h(m.time))}</div>
+                <div style="font-size:0.75rem;color:var(--ink-700);font-weight:700;max-width:120px;overflow:hidden;text-overflow:ellipsis;margin:0 auto">${esc(m.opponent)}</div>
+                <div style="font-size:0.7rem;color:var(--ink-500)">${esc(m.homeAway)} • ${needed} needed</div>
+              </th>`;
+          })
+          .join("");
+
+        const matrixBodyRows = players
+          .slice()
+          .sort((a, b) => a.name.localeCompare(b.name))
+          .map((p) => {
+            const isMe = p.id === meId;
+            const cells = gridMatches
+              .map((m) => {
+                const av = store.state.availability[`${m.id}_${p.id}`];
+                const st = av ? av.status : "pending";
+                const note = av ? av.note : "";
+                const labelMap = { available: "✓ Yes", maybe: "? Maybe", unavailable: "✕ No", pending: "— Set" };
+                const isAssigned = M.getAssignedPlayerIds(m).has(p.id);
+                const title = [
+                  `${p.name} — tap to cycle Yes / Maybe / No`,
+                  isAssigned ? "In lineup" : "",
+                  note ? `Note: ${note}` : ""
+                ]
+                  .filter(Boolean)
+                  .join(" | ");
+                return `
+                  <td>
+                    <div class="cell-avail-wrap">
+                      <button type="button"
+                        class="avail-cell-btn status-${st}"
+                        title="${esc(title)}"
+                        data-cell-cycle="${esc(m.id)}|${esc(p.id)}">
+                        ${isAssigned ? '<span class="cell-lineup-dot" title="In lineup"></span>' : ""}
+                        <span>${labelMap[st]}</span>
+                      </button>
+                      <button type="button"
+                        class="cell-note-btn ${note ? "has-note" : ""}"
+                        title="${note ? `Note: ${note}` : "Add/edit note"}"
+                        data-note-avail="${esc(m.id)}|${esc(p.id)}">📝</button>
+                    </div>
+                  </td>`;
+              })
+              .join("");
+
+            return `
+              <tr class="${isMe ? "is-me" : ""}">
+                <td>
+                  <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+                    <span style="font-weight:700">${esc(p.name)}</span>
+                    <span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>
+                  </div>
+                </td>
+                ${cells}
+              </tr>`;
+          })
+          .join("");
+
+        const matrixFooterCells = gridMatches
+          .map((m) => {
+            const fmt = M.getMatchFormat(m, season);
+            const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+            let yes = 0;
+            players.forEach((p) => {
+              const av = store.state.availability[`${m.id}_${p.id}`];
+              if (av && av.status === "available") yes++;
+            });
+            const ok = yes >= needed;
+            return `<td class="tabular" style="color:${ok ? "var(--green)" : "var(--clay)"}">${yes} / ${needed}</td>`;
+          })
+          .join("");
+
+        bodyHtml = `
+          <div class="matrix-wrap">
+            <table class="matrix-table">
+              <thead>
+                <tr>
+                  <th>Player (${players.length})</th>
+                  ${matrixHeaderCols}
+                </tr>
+              </thead>
+              <tbody>${matrixBodyRows}</tbody>
+              <tfoot>
+                <tr>
+                  <td>Yes / Needed</td>
+                  ${matrixFooterCells}
+                </tr>
+              </tfoot>
+            </table>
+          </div>`;
+      }
+    } else {
+      // Unified "My Schedule" list (Upcoming | Past) — no duplicate lists!
+      const filter = ui.scheduleFilter === "past" && pastMatches.length ? "past" : "upcoming";
+      const visibleMatches = filter === "past" ? pastMatches : upcomingMatches;
+
+      const filterBarHtml = `
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px">
+          <div class="segmented" role="tablist" aria-label="Filter matches">
+            <button type="button" class="seg-btn ${filter === "upcoming" ? "active" : ""}" data-sched-filter="upcoming">Upcoming (${upcomingMatches.length})</button>
+            <button type="button" class="seg-btn ${filter === "past" ? "active" : ""}" data-sched-filter="past">Past (${pastMatches.length})</button>
+          </div>
+          ${
+            upcomingMatches.length
+              ? `<button type="button" class="btn btn-sm" id="btnCalAllUpcoming">📅 Add All to Calendar</button>`
+              : ""
+          }
+        </div>`;
+
+      if (!visibleMatches.length) {
+        bodyHtml =
+          filterBarHtml +
+          `<div class="callout">${
+            filter === "past"
+              ? "No completed matches yet this season."
+              : `No upcoming matches in ${esc(season.name)}.${isCap ? " Add matches manually or import from Admin." : ""}`
+          }</div>`;
+      } else {
+        const cardsHtml = visibleMatches
           .map((m) => {
             const fmt = M.getMatchFormat(m, season);
             const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
@@ -542,82 +714,111 @@
               const av = store.state.availability[`${m.id}_${p.id}`];
               if (av && av.status === "available") yes++;
             });
-            const dateParts = M.formatMatchDate(m.date).split(",");
             const scoreEval = M.evaluateMatchScore(m, season);
             const scoreBadgeCls =
               scoreEval.result === "loss" ? "badge-loss" : scoreEval.result === "tie" ? "badge-tie" : "badge-win";
-            const defaultTargetSub = m.status === "completed" ? "scores" : "lineup";
+            const av = mePlayer ? store.state.availability[`${m.id}_${mePlayer.id}`] : null;
+            const st = av ? av.status : "pending";
+            const note = av ? av.note : "";
+            const myCourt = mePlayer ? getPlayerCourtInMatch(m, mePlayer.id) : null;
+            const mapsUrl = M.buildMapsUrl(m.location, m.address);
+            const isSaved = Boolean(ui.savedMatchIds[m.id]);
+            const dateParts = M.formatMatchDate(m.date).split(",");
+
+            const availRowHtml =
+              filter === "upcoming" && mePlayer
+                ? `<div class="unified-avail-bar">
+                    <div class="avail-3grid">
+                      <button type="button" class="avail-pill-btn ${st === "available" ? "active-available" : ""}" data-my-avail="${esc(m.id)}|available">✓ Yes</button>
+                      <button type="button" class="avail-pill-btn ${st === "maybe" ? "active-maybe" : ""}" data-my-avail="${esc(m.id)}|maybe">? Maybe</button>
+                      <button type="button" class="avail-pill-btn ${st === "unavailable" ? "active-unavailable" : ""}" data-my-avail="${esc(m.id)}|unavailable">✕ No</button>
+                    </div>
+                    <div class="btn-row">
+                      <button type="button" class="btn-note-labeled ${note ? "has-note" : ""}" data-note-avail="${esc(m.id)}|${esc(mePlayer.id)}">
+                        ${note ? "📝 Edit Note" : "+ Add Note"}
+                      </button>
+                      ${isSaved ? `<span class="saved-pill">Saved ✓</span>` : ""}
+                    </div>
+                  </div>`
+                : "";
+
             return `
-              <div class="match-row clickable-match-row" data-open-match="${esc(m.id)}|${defaultTargetSub}">
-                <div class="match-date-box tabular">
-                  <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
-                  <div class="match-date-num">${esc((dateParts[1] || m.date || "").trim())}</div>
-                </div>
-                <div class="match-main">
-                  <div class="match-title-row">
-                    <span>vs ${esc(m.opponent)}</span>
-                    <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
-                    <span class="badge badge-format">${fmt.singlesCount}S / ${fmt.doublesCount}D</span>
-                    ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
+              <article class="unified-match-card">
+                <div class="unified-match-top">
+                  <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:220px">
+                    <div class="match-date-box tabular">
+                      <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
+                      <div class="match-date-num">${esc((dateParts[1] || m.date || "").trim())}</div>
+                    </div>
+                    <div class="match-main">
+                      <div class="match-title-row">
+                        <span>vs ${esc(m.opponent)}</span>
+                        <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
+                        ${myCourt ? `<span class="badge badge-ntrp">Playing ${esc(M.formatCourtLabel(myCourt.key))}</span>` : ""}
+                        ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
+                      </div>
+                      <div class="match-meta-row" style="margin-top:5px;font-size:0.9rem;color:var(--ink-700)">
+                        <span class="tabular">⏰ <strong>${esc(M.formatWarmupTime12h(m.time))}</strong> warm-up (${esc(M.formatTime12h(m.time))} match)</span>
+                        <span>📍 ${
+                          mapsUrl
+                            ? `<a class="maps-inline-link" href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">${esc(m.location || m.address)} — Directions ↗</a>`
+                            : esc(m.location || "TBD")
+                        }</span>
+                      </div>
+                      <div class="match-meta-row" style="margin-top:4px">
+                        <span>✅ ${yes} yes</span>
+                        <span>🎾 Lineup ${assigned}/${needed}</span>
+                        ${note ? `<span>📝 <em>${esc(note)}</em></span>` : ""}
+                      </div>
+                    </div>
                   </div>
-                  <div class="match-meta-row">
-                    <span class="tabular">⏰ <strong>${esc(M.formatWarmupTime12h(m.time))}</strong> warm-up (${esc(M.formatTime12h(m.time))} match)</span>
-                    <span>📍 ${esc(m.location || "TBD")}</span>
-                    <span>✅ ${yes} in</span>
-                    <span>🎾 ${assigned}/${needed}</span>
+                  <div class="btn-row">
+                    <button type="button" class="btn btn-sm btn-primary" data-open-match="${esc(m.id)}|lineup">Lineup</button>
+                    <button type="button" class="btn btn-sm" data-open-match="${esc(m.id)}|scores">🏆 Score</button>
+                    ${filter === "upcoming" ? `<button type="button" class="btn btn-sm" data-cal-match="${esc(m.id)}" title="Add to phone calendar">📅 Calendar</button>` : ""}
+                    ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(m.id)}">Edit</button>` : ""}
                   </div>
                 </div>
-                <div class="btn-row" data-stop-row-click>
-                  <button type="button" class="btn btn-sm btn-primary" data-open-match="${esc(m.id)}|lineup">Lineup</button>
-                  <button type="button" class="btn btn-sm" data-open-match="${esc(m.id)}|scores">🏆 Score</button>
-                  ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(m.id)}">Edit</button>` : ""}
-                </div>
-              </div>`;
+                ${availRowHtml}
+              </article>`;
           })
-          .join("")
-      : `<div class="callout">No matches in this season yet.${isCap ? " Add matches manually or import from Admin." : ""}</div>`;
+          .join("");
+
+        bodyHtml = filterBarHtml + `<div class="match-list">${cardsHtml}</div>`;
+      }
+    }
+
+    const nudgeLabel =
+      nonRespondersCount > 0
+        ? `💬 Text ${nonRespondersCount} Who Haven't Replied`
+        : "💬 Remind Team";
 
     return `
-      ${identityBannerHtml}
       ${heroHtml}
 
       <section class="card" style="margin-top:18px">
         <div class="section-head">
           <div>
-            <h2 class="section-title">Availability</h2>
+            <h2 class="section-title">${esc(season.name)} Schedule &amp; Availability</h2>
             <p class="section-sub">
               ${
-                availMode === "my"
-                  ? "Tap <strong>In / Maybe / Out</strong> for each upcoming match."
-                  : "Tap any cell to cycle <strong>In → Maybe → Out</strong> in 1 tap, or tap 📝 to add a note. Blue dot = in lineup."
+                availMode === "grid"
+                  ? "Tap any cell to cycle <strong>Yes → Maybe → No</strong> in 1 tap, or tap 📝 for a note. Blue dot = in lineup."
+                  : "Tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> — your choice saves automatically."
               }
             </p>
           </div>
           <div class="btn-row">
-            <div class="segmented" role="tablist" aria-label="Availability display mode">
-              <button type="button" class="seg-btn ${availMode === "my" ? "active" : ""}" data-avail-mode="my">My Availability</button>
+            ${seasonSwitcherHtml}
+            <div class="segmented" role="tablist" aria-label="Schedule display mode">
+              <button type="button" class="seg-btn ${availMode === "my" ? "active" : ""}" data-avail-mode="my">My Schedule</button>
               <button type="button" class="seg-btn ${availMode === "grid" ? "active" : ""}" data-avail-mode="grid">Team Grid</button>
             </div>
-            ${isCap ? `<button type="button" class="btn btn-sm" id="btnSendAvailReminder">💬 Remind Team</button>` : ""}
-            <button type="button" class="btn btn-sm" id="btnCopyShareLink">🔗 Share</button>
-          </div>
-        </div>
-        ${availabilityBodyHtml}
-      </section>
-
-      <section class="card">
-        <div class="section-head">
-          <div>
-            <h2 class="section-title">${esc(season.name)} Schedule</h2>
-            <p class="section-sub">Default format: <strong>${season.singlesCount}S / ${season.doublesCount}D</strong> • Click any match for Availability, Lineup &amp; Scores</p>
-          </div>
-          <div class="btn-row">
-            ${seasonSwitcherHtml}
+            ${isCap ? `<button type="button" class="btn btn-sm btn-volt" id="btnSendAvailReminder">${nudgeLabel}</button>` : ""}
             ${isCap ? `<button type="button" class="btn btn-primary btn-sm" id="btnAddMatch">+ Add Match</button>` : ""}
-            ${isCap ? `<button type="button" class="btn btn-sm" data-goto-sync="schedule">⚙️ Import</button>` : ""}
           </div>
         </div>
-        <div class="match-list">${matchRowsHtml}</div>
+        ${bodyHtml}
       </section>
     `;
   }
@@ -685,11 +886,11 @@
               <div class="my-avail-actions">
                 ${
                   canEdit
-                    ? `<button type="button" class="avail-pill-btn ${status === "available" ? "active-available" : ""}" data-match-avail="${esc(match.id)}|${esc(player.id)}|available">✓ In</button>
+                    ? `<button type="button" class="avail-pill-btn ${status === "available" ? "active-available" : ""}" data-match-avail="${esc(match.id)}|${esc(player.id)}|available">✓ Yes</button>
                        <button type="button" class="avail-pill-btn ${status === "maybe" ? "active-maybe" : ""}" data-match-avail="${esc(match.id)}|${esc(player.id)}|maybe">? Maybe</button>
-                       <button type="button" class="avail-pill-btn ${status === "unavailable" ? "active-unavailable" : ""}" data-match-avail="${esc(match.id)}|${esc(player.id)}|unavailable">✕ Out</button>
-                       <button type="button" class="cell-note-btn ${note ? "has-note" : ""}" data-note-avail="${esc(match.id)}|${esc(player.id)}" title="${note ? `Note: ${note}` : "Add/edit note"}">📝</button>`
-                    : `<span class="badge ${status === "available" ? "badge-win" : status === "maybe" ? "badge-tie" : status === "unavailable" ? "badge-loss" : "badge-muted"}">${status === "available" ? "✓ In" : status === "maybe" ? "? Maybe" : status === "unavailable" ? "✕ Out" : "No response"}</span>`
+                       <button type="button" class="avail-pill-btn ${status === "unavailable" ? "active-unavailable" : ""}" data-match-avail="${esc(match.id)}|${esc(player.id)}|unavailable">✕ No</button>
+                       <button type="button" class="btn-note-labeled ${note ? "has-note" : ""}" data-note-avail="${esc(match.id)}|${esc(player.id)}">${note ? "📝 Note" : "+ Note"}</button>`
+                    : `<span class="badge ${status === "available" ? "badge-win" : status === "maybe" ? "badge-tie" : status === "unavailable" ? "badge-loss" : "badge-muted"}">${status === "available" ? "✓ Yes" : status === "maybe" ? "? Maybe" : status === "unavailable" ? "✕ No" : "No response"}</span>`
                 }
               </div>
             </div>`;
@@ -699,10 +900,10 @@
       subBodyHtml = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:12px">
           <div class="btn-row" style="font-size:0.84rem">
-            <span class="badge badge-win">✅ ${groupedPlayers.available.length} In (need ${needed})</span>
+            <span class="badge badge-win">✅ ${groupedPlayers.available.length} Yes (need ${needed})</span>
             <span class="badge badge-tie">🤔 ${groupedPlayers.maybe.length} Maybe</span>
             <span class="badge badge-muted">— ${groupedPlayers.pending.length} No response</span>
-            <span class="badge badge-loss">❌ ${groupedPlayers.unavailable.length} Out</span>
+            <span class="badge badge-loss">❌ ${groupedPlayers.unavailable.length} No</span>
           </div>
           ${isCap ? `<button type="button" class="btn btn-sm" id="btnSendAvailReminder">💬 Remind Team</button>` : ""}
         </div>
@@ -710,9 +911,16 @@
       `;
     } else if (ui.matchSubTab === "scores") {
       const courtScores = match.courtScores || {};
-      const courtRowsHtml = matchEval.slots
+      const myCourt = meId ? getPlayerCourtInMatch(match, meId) : null;
+      const orderedSlots = matchEval.slots.slice().sort((a, b) => {
+        const aMine = myCourt && myCourt.key === a.key ? -1 : 0;
+        const bMine = myCourt && myCourt.key === b.key ? -1 : 0;
+        return aMine - bMine;
+      });
+      const courtRowsHtml = orderedSlots
         .map((slot) => {
           const isDefLine = M.isCourtDefaulted(match, slot.key);
+          const isMyCourt = Boolean(myCourt && myCourt.key === slot.key);
           const pids = (match.lineup && match.lineup[slot.key]) || [];
           const assignedNames = isDefLine
             ? []
@@ -721,14 +929,18 @@
                 .filter(Boolean);
           const sc = courtScores[slot.key] || {};
           const ev = matchEval.perCourt[slot.key] || { outcome: "", outcomeLabel: "", scoreText: "" };
-          const rowCls = ev.outcome === "win" ? "is-win" : ev.outcome === "loss" ? "is-loss" : "";
+          const rowCls = [
+            ev.outcome === "win" ? "is-win" : ev.outcome === "loss" ? "is-loss" : "",
+            isMyCourt ? "is-my-court" : ""
+          ].filter(Boolean).join(" ");
           const pillCls = ev.outcome === "win" ? "badge-win" : ev.outcome === "loss" ? "badge-loss" : "badge-muted";
           const curOutcome = sc.outcome || "auto";
 
           return `
             <div class="scorecard-court ${rowCls}" data-score-court="${esc(slot.key)}">
-              <div>
-                <span class="badge ${slot.type === "singles" ? "badge-home" : "badge-format"}" style="font-size:0.84rem;padding:5px 10px">${esc(slot.shortLabel)}</span>
+              <div style="display:flex;flex-direction:column;gap:4px;align-items:flex-start">
+                <span class="badge ${slot.type === "singles" ? "badge-home" : "badge-format"}" style="font-size:0.86rem;padding:5px 10px">${esc(slot.shortLabel)}</span>
+                ${isMyCourt ? `<span class="badge badge-ntrp">⭐ Your Court</span>` : ""}
               </div>
 
               <div style="display:grid;gap:6px;min-width:0">
@@ -965,6 +1177,8 @@
       `;
     }
 
+    const matchMapsUrl = M.buildMapsUrl(match.location, match.address);
+
     return `
       <section class="card">
         <div class="section-head">
@@ -972,11 +1186,15 @@
             <h2 class="section-title">vs ${esc(match.opponent)}</h2>
             <p class="section-sub">
               ${esc(M.formatMatchDateFull(match.date))} • <strong>${esc(M.formatWarmupTime12h(match.time))}</strong> warm-up (${esc(M.formatTime12h(match.time))} match) • ${esc(match.homeAway)} • ${fmt.singlesCount}S / ${fmt.doublesCount}D
-              ${match.location ? ` • ${esc(match.location)}` : ""}
+              ${
+                matchMapsUrl
+                  ? ` • <a class="maps-inline-link" href="${esc(matchMapsUrl)}" target="_blank" rel="noopener noreferrer">${esc(match.location || match.address)} — Directions ↗</a>`
+                  : match.location ? ` • ${esc(match.location)}` : ""
+              }
             </p>
           </div>
           <div class="btn-row">
-            <select id="lineupMatchSelect" class="select" style="width:auto;min-width:240px" aria-label="Switch Match">
+            <select id="lineupMatchSelect" class="select" style="width:auto;min-width:230px" aria-label="Switch Match">
               ${matches
                 .map((m) => {
                   const ev = M.evaluateMatchScore(m, season);
@@ -985,6 +1203,7 @@
                 })
                 .join("")}
             </select>
+            <button type="button" class="btn btn-sm" data-cal-match="${esc(match.id)}">📅 Calendar</button>
             <span id="liveTeamScoreBadge" class="badge ${matchBadgeCls}" style="font-size:0.84rem;padding:6px 11px">
               ${esc(matchEval.teamScore || (match.status === "rained_out" ? "Rained Out" : "Scheduled"))}
             </span>
@@ -1695,13 +1914,13 @@
            <label>Availability Status</label>
            <div class="btn-row">
              <label class="recipient-chip ${current.status === "available" ? "selected" : ""}">
-               <input type="radio" name="availStatus" value="available" ${current.status === "available" ? "checked" : ""} /> ✓ Available
+               <input type="radio" name="availStatus" value="available" ${current.status === "available" ? "checked" : ""} /> ✓ Yes
              </label>
              <label class="recipient-chip ${current.status === "maybe" ? "selected" : ""}">
                <input type="radio" name="availStatus" value="maybe" ${current.status === "maybe" ? "checked" : ""} /> ? Maybe
              </label>
              <label class="recipient-chip ${current.status === "unavailable" ? "selected" : ""}">
-               <input type="radio" name="availStatus" value="unavailable" ${current.status === "unavailable" ? "checked" : ""} /> ✕ Unavailable
+               <input type="radio" name="availStatus" value="unavailable" ${current.status === "unavailable" ? "checked" : ""} /> ✕ No
              </label>
              <label class="recipient-chip ${current.status === "pending" ? "selected" : ""}">
                <input type="radio" name="availStatus" value="pending" ${current.status === "pending" ? "checked" : ""} /> — Clear
@@ -2116,6 +2335,11 @@
       main.innerHTML = renderLoadingView();
       return;
     }
+    if (shouldShowWelcomeScreen()) {
+      main.innerHTML = renderWelcomeView();
+      bindMainEvents(main);
+      return;
+    }
     if (ui.activeTab === "schedule") main.innerHTML = renderScheduleView();
     else if (ui.activeTab === "lineup") main.innerHTML = renderLineupView();
     else if (ui.activeTab === "scores") main.innerHTML = renderScoresView();
@@ -2126,13 +2350,66 @@
   }
 
   function bindMainEvents(root) {
-    // First-visit inline player picker
-    const inlinePlayerSel = root.querySelector("#inlinePlayerSelect");
-    if (inlinePlayerSel) {
-      inlinePlayerSel.addEventListener("change", (e) => {
-        ui.session.currentPlayerId = e.target.value;
+    // First-visit full-screen Welcome "Tap Your Name" buttons
+    root.querySelectorAll("[data-welcome-pick]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const pid = btn.getAttribute("data-welcome-pick");
+        ui.session.currentPlayerId = pid;
+        ui.skippedWelcome = false;
         store.saveSession(ui.session);
+        const chosen = store.state.players.find((p) => p.id === pid);
+        showToast(chosen ? `Welcome, ${chosen.name.split(" ")[0]}!` : "Welcome!");
         renderAll();
+      });
+    });
+
+    const welcomeSkip = root.querySelector("#btnWelcomeSkip");
+    if (welcomeSkip) {
+      welcomeSkip.addEventListener("click", () => {
+        ui.skippedWelcome = true;
+        renderAll();
+      });
+    }
+
+    const welcomeCap = root.querySelector("#btnWelcomeCaptain");
+    if (welcomeCap) {
+      welcomeCap.addEventListener("click", () => promptCaptainPin());
+    }
+
+    const heroPickName = root.querySelector("#btnHeroPickName");
+    if (heroPickName) {
+      heroPickName.addEventListener("click", () => openPlayerPickerDialog());
+    }
+
+    // Upcoming | Past filter inside unified My Schedule
+    root.querySelectorAll("[data-sched-filter]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        ui.scheduleFilter = btn.getAttribute("data-sched-filter");
+        renderMain();
+      });
+    });
+
+    // Calendar (.ics) export for single match or all upcoming matches
+    root.querySelectorAll("[data-cal-match]").forEach((btn) => {
+      btn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const m = store.state.matches.find((x) => x.id === btn.getAttribute("data-cal-match"));
+        if (!m) return;
+        const safeOpp = String(m.opponent || "match").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 30);
+        M.downloadIcsFile([m], store.state.team.name, `usta-${m.date || "match"}-${safeOpp}.ics`);
+        showToast("Calendar invite downloaded — open it to save to your calendar!");
+      });
+    });
+
+    const calAllBtn = root.querySelector("#btnCalAllUpcoming");
+    if (calAllBtn) {
+      calAllBtn.addEventListener("click", () => {
+        const upcoming = getSeasonMatches().filter((m) => m.status !== "completed");
+        if (!upcoming.length) return;
+        const season = getActiveSeason();
+        const safeName = String((season && season.name) || "season").toLowerCase().replace(/[^a-z0-9]+/g, "-");
+        M.downloadIcsFile(upcoming, store.state.team.name, `usta-${safeName}-schedule.ics`);
+        showToast(`Downloaded ${upcoming.length} matches for your calendar!`);
       });
     }
 
@@ -2149,7 +2426,7 @@
       });
     }
 
-    // Availability view toggle (My Availability | Team Grid)
+    // Availability view toggle (My Schedule | Team Grid)
     root.querySelectorAll("[data-avail-mode]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ui.availViewMode = btn.getAttribute("data-avail-mode");
@@ -2212,17 +2489,20 @@
         const status = btn.getAttribute("data-hero-avail");
         const matchId = btn.getAttribute("data-match-id");
         if (!ui.session.currentPlayerId) return;
+        markMatchSaved(matchId);
         await store.setAvailability(matchId, ui.session.currentPlayerId, status);
         store.logAnalyticsEvent("availability_updated", { status, source: "hero" });
-        showToast(`Marked as ${status}!`);
+        const lbl = status === "available" ? "Yes" : status === "maybe" ? "Maybe" : "No";
+        showToast(`Saved: ${lbl}`);
       });
     });
 
-    // Personal "My Availability" card 1-tap buttons
+    // Personal "My Schedule" card 1-tap buttons
     root.querySelectorAll("[data-my-avail]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const [matchId, status] = btn.getAttribute("data-my-avail").split("|");
         if (!ui.session.currentPlayerId) return;
+        markMatchSaved(matchId);
         await store.setAvailability(matchId, ui.session.currentPlayerId, status);
         store.logAnalyticsEvent("availability_updated", { status, source: "my_cards" });
       });
@@ -3033,13 +3313,12 @@
       });
     });
 
-    document.getElementById("playerIdentitySelect").addEventListener("change", (e) => {
-      ui.session.currentPlayerId = e.target.value;
-      store.saveSession(ui.session);
-      renderMain();
-    });
+    const idBtn = document.getElementById("playerIdentityBtn");
+    if (idBtn) {
+      idBtn.addEventListener("click", () => openPlayerPickerDialog());
+    }
 
-    document.getElementById("captainModeBtn").addEventListener("click", () => {
+    const handleCaptainToggle = () => {
       if (ui.session.isCaptainUnlocked) {
         ui.session.isCaptainUnlocked = false;
         store.saveSession(ui.session);
@@ -3053,7 +3332,16 @@
           }
         });
       }
-    });
+    };
+
+    const capBtn = document.getElementById("captainModeBtn");
+    if (capBtn) capBtn.addEventListener("click", handleCaptainToggle);
+
+    const footerCapBtn = document.getElementById("footerCaptainBtn");
+    if (footerCapBtn) footerCapBtn.addEventListener("click", handleCaptainToggle);
+
+    const homeHelpBtn = document.getElementById("btnHomeScreenHelp");
+    if (homeHelpBtn) homeHelpBtn.addEventListener("click", () => openHomeScreenHelpDialog());
   }
 
   async function boot() {

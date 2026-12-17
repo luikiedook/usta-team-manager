@@ -1,0 +1,17 @@
+{
+  "name": "CourtSide USTA — League Team Manager",
+  "short_name": "CourtSide USTA",
+  "description": "Simple USTA league schedule, availability, lineups, and match scores.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0B1F3A",
+  "theme_color": "#0B1F3A",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
