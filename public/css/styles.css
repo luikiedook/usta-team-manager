@@ -41,11 +41,20 @@
 html, body {
   margin: 0;
   padding: 0;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   font-family: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background: var(--bg-canvas);
   color: var(--ink-900);
   -webkit-font-smoothing: antialiased;
   line-height: 1.45;
+}
+
+.app-shell {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 button, input, select, textarea {
@@ -316,7 +325,9 @@ button {
 
 /* Main Content */
 .main-content {
+  width: 100%;
   max-width: 1240px;
+  min-width: 0;
   margin: 0 auto;
   padding: 22px 20px 88px;
 }
@@ -328,6 +339,13 @@ button {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
   padding: 20px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.grid-2 > *,
+.grid-lineup > * {
+  min-width: 0;
 }
 
 .card + .card {
@@ -570,7 +588,10 @@ button {
 
 /* Availability Matrix Table */
 .matrix-wrap {
+  width: 100%;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
@@ -1806,29 +1827,16 @@ button {
   opacity: 0.45;
 }
 
-@media (max-width: 540px) {
-  .welcome-name-grid {
-    grid-template-columns: 1fr;
-  }
-  .avail-3grid {
-    max-width: 100%;
-    width: 100%;
-  }
-  .main-content {
-    padding-bottom: 24px;
-  }
-}
-
 @media (max-width: 920px) {
   .grid-lineup,
   .grid-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
   .score-kpi-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .scorecard-court {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
   .score-outcome-pill {
@@ -1847,13 +1855,58 @@ button {
     padding: 10px 14px;
   }
   .main-content {
-    padding: 14px 12px 92px;
+    padding: 14px 12px 24px;
+  }
+  .card {
+    padding: 15px 14px;
+  }
+  .hero-match {
+    padding: 18px 16px;
+  }
+  .hero-quick-avail {
+    min-width: 0;
+    width: 100%;
+  }
+  .match-main {
+    min-width: 0;
   }
   .court-card {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 10px;
   }
   .form-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .score-kpi {
+    padding: 12px;
+  }
+  .score-kpi-label {
+    font-size: 0.7rem;
+  }
+  .matrix-table th,
+  .matrix-table td {
+    padding: 8px 7px;
+    font-size: 0.82rem;
+  }
+  .matrix-table th:first-child,
+  .matrix-table td:first-child {
+    min-width: 112px;
+    max-width: 145px;
+    white-space: normal;
+  }
+  #lineupMatchSelect {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 540px) {
+  .welcome-name-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .avail-3grid {
+    max-width: 100%;
+    width: 100%;
   }
 }

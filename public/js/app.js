@@ -514,7 +514,7 @@
             <span class="badge badge-format">${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</span>
           </div>
           <div class="hero-grid">
-            <div style="flex:1;min-width:250px">
+            <div style="flex:1;min-width:0;max-width:100%">
               <h2 class="hero-opponent">vs ${esc(nextMatch.opponent)}</h2>
               <div class="hero-details">
                 <span>📅 <strong>${esc(M.formatMatchDateFull(nextMatch.date))}</strong> • Warm-up <strong>${esc(M.formatWarmupTime12h(nextMatch.time))}</strong> (${esc(M.formatTime12h(nextMatch.time))} match)</span>
@@ -745,7 +745,7 @@
             return `
               <article class="unified-match-card">
                 <div class="unified-match-top">
-                  <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:220px">
+                  <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:0;max-width:100%">
                     <div class="match-date-box tabular">
                       <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
                       <div class="match-date-num">${esc((dateParts[1] || m.date || "").trim())}</div>
@@ -1325,7 +1325,7 @@
           <div class="section-head">
             <div>
               <h2 class="section-title">Season Match Results</h2>
-              <p class="section-sub">Click any match to view or enter its scorecard in Match Center.</p>
+              <p class="section-sub">Tap any match to view or enter its scorecard.</p>
             </div>
           </div>
           <div style="display:grid;gap:8px">
