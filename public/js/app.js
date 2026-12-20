@@ -214,6 +214,23 @@
     return null;
   }
 
+  function getSeasonRecordsById(matches, season) {
+    return M.getSeasonScoreSummary(matches, season, store.state.players).playerRecordsById || {};
+  }
+
+  function formatRecordText(rec) {
+    const w = rec ? rec.wins : 0;
+    const l = rec ? rec.losses : 0;
+    return `${w}-${l}`;
+  }
+
+  function formatRecordBadgeHtml(rec) {
+    const w = rec ? rec.wins : 0;
+    const l = rec ? rec.losses : 0;
+    const cls = w + l === 0 ? "badge-muted" : w > l ? "badge-win" : l > w ? "badge-loss" : "badge-format";
+    return `<span class="badge ${cls} tabular" title="Season record">${w}-${l}</span>`;
+  }
+
   function getEffectiveAvailViewMode() {
     if (ui.availViewMode === "my" || ui.availViewMode === "grid") return ui.availViewMode;
     return ui.session.isCaptainUnlocked ? "grid" : "my";
@@ -573,6 +590,7 @@
 
     // Unified Schedule & Availability Body ("My Schedule" cards OR "Team Grid" matrix)
     const gridMatches = upcomingMatches.length ? upcomingMatches : matches;
+    const recordsById = getSeasonRecordsById(matches, season);
     let bodyHtml = "";
 
     if (availMode === "grid") {
@@ -636,7 +654,7 @@
                 <td>
                   <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
                     <span style="font-weight:700">${esc(p.name)}</span>
-                    <span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>
+                    ${formatRecordBadgeHtml(recordsById[p.id])}
                   </div>
                 </td>
                 ${cells}
@@ -848,6 +866,7 @@
     const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
     const assignedSet = M.getAssignedPlayerIds(match);
     const matchEval = M.evaluateMatchScore(match, season);
+    const recordsById = getSeasonRecordsById(matches, season);
     const matchBadgeCls =
       matchEval.result === "loss" ? "badge-loss" : matchEval.result === "tie" ? "badge-tie" : matchEval.result === "win" ? "badge-win" : "badge-muted";
 
@@ -878,7 +897,7 @@
               <div style="min-width:170px;flex:1">
                 <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
                   <strong>${esc(player.name)}</strong>
-                  <span class="badge badge-ntrp">${esc(player.ntrp)}${esc(player.ratingType || "")}</span>
+                  ${formatRecordBadgeHtml(recordsById[player.id])}
                   ${court ? `<span class="badge badge-home">${esc(court.key)}</span>` : ""}
                 </div>
                 ${note ? `<div style="font-size:0.8rem;color:var(--ink-500);margin-top:2px">📝 ${esc(note)}</div>` : ""}
@@ -925,7 +944,7 @@
           const assignedNames = isDefLine
             ? []
             : pids
-                .map((pid) => (byId[pid] ? `${byId[pid].name} (${byId[pid].ntrp})` : ""))
+                .map((pid) => (byId[pid] ? `${byId[pid].name} (${formatRecordText(recordsById[pid])})` : ""))
                 .filter(Boolean);
           const sc = courtScores[slot.key] || {};
           const ev = matchEval.perCourt[slot.key] || { outcome: "", outcomeLabel: "", scoreText: "" };
@@ -1049,7 +1068,7 @@
                 const cnt = playCounts.get(player.id) || 0;
                 const pref = player.preferredCourt !== "Both" ? ` • ${player.preferredCourt[0]}` : "";
                 const suffix = usedElsewhere ? " [Assigned]" : "";
-                return `<option value="${esc(player.id)}" ${player.id === currentPlayerId ? "selected" : ""} ${usedElsewhere ? "disabled" : ""}>${esc(player.name)} (${player.ntrp}${player.ratingType || ""}${pref}, ${cnt} played)${suffix}</option>`;
+                return `<option value="${esc(player.id)}" ${player.id === currentPlayerId ? "selected" : ""} ${usedElsewhere ? "disabled" : ""}>${esc(player.name)} (${formatRecordText(recordsById[player.id])}${pref}, ${cnt} played)${suffix}</option>`;
               })
               .join("");
             return `<optgroup label="${groupLabels[grp]}">${opts}</optgroup>`;
@@ -1084,7 +1103,7 @@
                 const p = players.find((x) => x.id === pid);
                 inner += `<div class="slot-readonly">
                   <span>${p ? esc(p.name) : '<span style="color:var(--ink-400)">TBD</span>'}</span>
-                  ${p ? `<span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>` : ""}
+                  ${p ? formatRecordBadgeHtml(recordsById[p.id]) : ""}
                 </div>`;
               }
             }
@@ -1284,7 +1303,6 @@
               <tr>
                 <td>
                   <div style="font-weight:700">${esc(r.name)}</div>
-                  <span class="badge badge-ntrp">${esc(r.ntrp)}${esc(r.ratingType)}</span>
                 </td>
                 <td class="tabular" style="font-weight:800;color:${r.wins >= r.losses ? "var(--green)" : "var(--red)"}">${r.wins}-${r.losses}</td>
                 <td class="tabular">${pct}%</td>
@@ -1364,13 +1382,15 @@
 
   // ---- Tab 3: Roster ----
   function renderRosterView() {
+    const season = getActiveSeason();
     const matches = getSeasonMatches();
+    const recordsById = getSeasonRecordsById(matches, season);
     const isCap = ui.session.isCaptainUnlocked;
     const q = ui.rosterSearch.trim().toLowerCase();
 
     const filtered = store.state.players
       .filter((p) => {
-        if (q && !p.name.toLowerCase().includes(q) && !String(p.ntrp).includes(q)) return false;
+        if (q && !p.name.toLowerCase().includes(q)) return false;
         if (ui.rosterFilter === "singles") return p.preferredCourt === "Singles" || p.preferredCourt === "Both";
         if (ui.rosterFilter === "doubles") return p.preferredCourt === "Doubles" || p.preferredCourt === "Both";
         if (ui.rosterFilter === "captains") return p.isCaptain;
@@ -1394,7 +1414,7 @@
                   Prefers: <strong>${esc(p.preferredCourt || "Both")}</strong>${p.cityState ? ` • ${esc(p.cityState)}` : ""}
                 </div>
               </div>
-              <span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span>
+              ${formatRecordBadgeHtml(recordsById[p.id])}
             </div>
 
             ${
@@ -1443,7 +1463,7 @@
         </div>
 
         <div class="btn-row" style="margin-bottom:14px;justify-content:space-between">
-          <input id="rosterSearchInput" class="input" style="max-width:300px" type="search" placeholder="Search player name or NTRP..." value="${esc(ui.rosterSearch)}" />
+          <input id="rosterSearchInput" class="input" style="max-width:300px" type="search" placeholder="Search player name..." value="${esc(ui.rosterSearch)}" />
           <div class="segmented">
             <button type="button" class="seg-btn ${ui.rosterFilter === "all" ? "active" : ""}" data-rfilter="all">All</button>
             <button type="button" class="seg-btn ${ui.rosterFilter === "singles" ? "active" : ""}" data-rfilter="singles">Singles</button>
@@ -1678,7 +1698,6 @@
             (p) => `
             <tr>
               <td><strong>${esc(p.name)}</strong></td>
-              <td><span class="badge badge-ntrp">${esc(p.ntrp)}${esc(p.ratingType || "")}</span></td>
               <td>${esc(p.cityState)}</td>
               <td>${esc(p.phone)}</td>
             </tr>`
@@ -1691,7 +1710,7 @@
             </div>
             <div class="matrix-wrap">
               <table class="matrix-table">
-                <thead><tr><th>Player</th><th>NTRP</th><th>City/State</th><th>Phone</th></tr></thead>
+                <thead><tr><th>Player</th><th>City/State</th><th>Phone</th></tr></thead>
                 <tbody>${rows}</tbody>
               </table>
             </div>
@@ -2103,29 +2122,6 @@
            <input id="pName" class="input" value="${esc(p.name)}" required />
          </div>
          <div class="form-field">
-           <label for="pNtrp">NTRP Level</label>
-           <select id="pNtrp" class="select">
-             ${["2.5", "3.0", "3.5", "4.0", "4.5", "5.0", "5.5"]
-               .map((lvl) => `<option value="${lvl}" ${p.ntrp === lvl ? "selected" : ""}>${lvl}</option>`)
-               .join("")}
-           </select>
-         </div>
-         <div class="form-field">
-           <label for="pType">Rating Type</label>
-           <select id="pType" class="select">
-             ${[
-               ["C", "C — Computer"],
-               ["S", "S — Self"],
-               ["A", "A — Appeal"],
-               ["M", "M — Mixed"],
-               ["T", "T — Tournament"],
-               ["B", "B — Benchmark"]
-             ]
-               .map(([code, lbl]) => `<option value="${code}" ${p.ratingType === code ? "selected" : ""}>${lbl}</option>`)
-               .join("")}
-           </select>
-         </div>
-         <div class="form-field">
            <label for="pPref">Preferred Court</label>
            <select id="pPref" class="select">
              ${["Both", "Singles", "Doubles"]
@@ -2174,8 +2170,8 @@
           await store.upsertPlayer({
             ...p,
             name: body.querySelector("#pName").value.trim(),
-            ntrp: body.querySelector("#pNtrp").value,
-            ratingType: body.querySelector("#pType").value,
+            ntrp: p.ntrp || "4.0",
+            ratingType: p.ratingType || "C",
             preferredCourt: body.querySelector("#pPref").value,
             phone: body.querySelector("#pPhone").value.trim(),
             cityState: body.querySelector("#pCity").value.trim(),

@@ -575,7 +575,8 @@
       setsLost,
       gamesWon,
       gamesLost,
-      playerRecords
+      playerRecords,
+      playerRecordsById: pMap
     };
   }
 
