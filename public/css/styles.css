@@ -1783,6 +1783,69 @@ button {
   color: var(--volt);
 }
 
+/* Match-Time Weather Forecast Strip */
+.hero-weather-strip {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+  padding: 8px 13px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #F4F8FD;
+  font-size: 0.9rem;
+  line-height: 1.35;
+}
+
+.hero-weather-strip.is-rain-risk {
+  background: rgba(245, 158, 11, 0.22);
+  border-color: rgba(251, 191, 36, 0.6);
+  color: #FEF3C7;
+}
+
+.hero-weather-strip.is-muted {
+  opacity: 0.85;
+  font-size: 0.84rem;
+}
+
+.weather-meta-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  opacity: 0.82;
+}
+
+.msg-weather-opt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 10px 13px;
+  border-radius: 10px;
+  background: #F4F8FD;
+  border: 1px solid var(--border);
+  font-size: 0.88rem;
+}
+
+.msg-weather-opt label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  color: var(--ink-900);
+  cursor: pointer;
+}
+
+.msg-weather-preview {
+  font-size: 0.82rem;
+  color: var(--ink-500);
+}
+
 /* Highlighted "Your Court" on Scorecard */
 .scorecard-court.is-my-court {
   border: 2px solid var(--court-blue);

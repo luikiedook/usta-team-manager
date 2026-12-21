@@ -2,6 +2,7 @@
   "use strict";
 
   const M = global.CourtSideModels;
+  const WX = global.CourtSideWeather;
   const TL = global.CourtSideTennisLink;
   const MSG = global.CourtSideMessaging;
 
@@ -17,6 +18,7 @@
     scheduleFilter: "upcoming", // "upcoming" | "past"
     skippedWelcome: false,
     savedMatchIds: {}, // matchId -> timestamp for inline "Saved ✓" badge
+    weatherRequestedKeys: new Set(),
     lineupOpts: {
       includeRatings: false,
       includeNotes: true,
@@ -28,6 +30,8 @@
     msgTemplateId: "availability",
     msgMatchId: "",
     msgSinglePlayerId: "",
+    msgIncludeWeather: true,
+    msgUserEdited: false,
     msgBody: "",
     msgExcludedIds: new Set(),
     syncSubTab: "schedule", // "schedule" | "roster"
@@ -116,10 +120,39 @@
     }
   }
 
+  function requestMatchWeather(match) {
+    if (!WX || !match || !match.date) return null;
+    const cached = WX.getCachedMatchWeather(match);
+    if (cached) return cached;
+
+    const key = WX.getMatchWeatherKey(match);
+    if (key && !ui.weatherRequestedKeys.has(key)) {
+      ui.weatherRequestedKeys.add(key);
+      WX.fetchMatchWeather(match, store.state.team, store.state.players).then(() => {
+        if (ui.isLoading) return;
+        if (ui.activeTab === "schedule") {
+          renderMain();
+        } else if (ui.activeTab === "messaging" && ui.msgMatchId === match.id) {
+          if (ui.msgAudience === "team" && ui.msgTemplateId === "reminder" && ui.msgIncludeWeather && !ui.msgUserEdited) {
+            refreshMsgDraft();
+          }
+          const activeEl = document.activeElement;
+          if (!activeEl || activeEl.id !== "msgComposerBody") {
+            renderMain();
+          }
+        }
+      });
+    }
+    return null;
+  }
+
   function refreshMsgDraft() {
     ensureSelectedMatches();
     const season = getActiveSeason();
     const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
+    const wx = match ? requestMatchWeather(match) : null;
+    const weatherSummary =
+      ui.msgIncludeWeather && wx && wx.status === "ok" ? wx.summaryText : "";
     const tpl = MSG.buildTemplate({
       audience: ui.msgAudience,
       templateId: ui.msgTemplateId,
@@ -130,9 +163,11 @@
       players: store.state.players,
       availability: store.state.availability,
       shareUrl: getShareUrl(),
-      singlePlayerId: ui.msgSinglePlayerId
+      singlePlayerId: ui.msgSinglePlayerId,
+      weatherSummary
     });
     ui.msgBody = tpl.body;
+    ui.msgUserEdited = false;
     ui.msgExcludedIds = new Set(Array.isArray(tpl.defaultExcludedIds) ? tpl.defaultExcludedIds : []);
   }
 
@@ -499,6 +534,21 @@
       const myCourt = meId ? getPlayerCourtInMatch(nextMatch, meId) : null;
       const heroMapsUrl = M.buildMapsUrl(nextMatch.location, nextMatch.address);
       const heroSaved = Boolean(ui.savedMatchIds[nextMatch.id]);
+      const nextWeather = requestMatchWeather(nextMatch);
+
+      let weatherStripHtml = "";
+      if (!nextWeather) {
+        weatherStripHtml = `<div class="hero-weather-strip is-muted">⛅ Checking match-time weather...</div>`;
+      } else if (nextWeather.status === "ok") {
+        const rainRiskCls = nextWeather.rainChance >= 40 ? "is-rain-risk" : "";
+        weatherStripHtml = `
+          <div class="hero-weather-strip ${rainRiskCls}">
+            <span>${nextWeather.icon} <strong>${esc(nextWeather.condition)}</strong> • ${esc(nextWeather.tempText)} • ${nextWeather.rainChance}% rain • ${nextWeather.windMph} mph wind</span>
+            <span class="weather-meta-tag">Match-time forecast</span>
+          </div>`;
+      } else if (nextWeather.status === "too_far") {
+        weatherStripHtml = `<div class="hero-weather-strip is-muted">🌤️ ${esc(nextWeather.message)}</div>`;
+      }
 
       let playingBannerHtml = "";
       if (mePlayer) {
@@ -541,6 +591,7 @@
                     : esc(nextMatch.location || "Location TBD")
                 }</span>
               </div>
+              ${weatherStripHtml}
               ${playingBannerHtml}
               <div class="hero-stats">
                 <span class="hero-stat-pill">✅ ${availCount} Yes</span>
@@ -1629,6 +1680,26 @@
                     .join("")}
                 </div>
               </div>`
+            : ""
+        }
+
+        ${
+          ui.msgAudience === "team" && ui.msgTemplateId === "reminder" && match
+            ? (() => {
+                const remWx = requestMatchWeather(match);
+                let wxHint = "Loading forecast...";
+                if (remWx && remWx.status === "ok") wxHint = remWx.summaryText;
+                else if (remWx && remWx.status === "too_far") wxHint = "Available within 15 days of match";
+                else if (remWx) wxHint = "Forecast unavailable for this match";
+                return `
+                  <div class="msg-weather-opt">
+                    <label for="chkMsgIncludeWeather">
+                      <input type="checkbox" id="chkMsgIncludeWeather" ${ui.msgIncludeWeather ? "checked" : ""} />
+                      <span>Include brief weather summary</span>
+                    </label>
+                    <span class="msg-weather-preview">${esc(wxHint)}</span>
+                  </div>`;
+              })()
             : ""
         }
 
@@ -2833,10 +2904,20 @@
       });
     });
 
+    const chkWeather = root.querySelector("#chkMsgIncludeWeather");
+    if (chkWeather) {
+      chkWeather.addEventListener("change", () => {
+        ui.msgIncludeWeather = chkWeather.checked;
+        refreshMsgDraft();
+        renderMain();
+      });
+    }
+
     const msgArea = root.querySelector("#msgComposerBody");
     if (msgArea) {
       msgArea.addEventListener("input", () => {
         ui.msgBody = msgArea.value;
+        ui.msgUserEdited = true;
         const cc = root.querySelector("#msgCharCount");
         if (cc) cc.textContent = `${ui.msgBody.length} chars`;
         const openSms = root.querySelector("#btnOpenSms");

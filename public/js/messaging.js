@@ -108,7 +108,7 @@
    * Generates pre-filled SMS message templates for Whole Team, Match Lineup/Players,
    * and Opposing Captain workflows.
    */
-  function buildTemplate({ audience, templateId, team, season, match, upcomingMatches, players, availability, shareUrl, singlePlayerId }) {
+  function buildTemplate({ audience, templateId, team, season, match, upcomingMatches, players, availability, shareUrl, singlePlayerId, weatherSummary }) {
     const M = global.CourtSideModels;
     const teamName = team.name || "Our USTA Team";
 
@@ -140,10 +140,19 @@
 
       if (templateId === "reminder" && match) {
         const addr = match.address ? ` (${match.address})` : "";
+        const parts = [
+          `Match reminder: ${M.formatMatchDate(match.date)} - ${M.formatWarmupTime12h(match.time)} warm-up (${M.formatTime12h(match.time)} match) vs ${match.opponent} (${match.homeAway}) at ${match.location || "TBD"}${addr}.`
+        ];
+        if (weatherSummary) {
+          parts.push(`Forecast: ${weatherSummary}.`);
+        }
+        if (match.notes) {
+          parts.push(match.notes);
+        }
         return {
           title: "Match Day Reminder",
           recipients,
-          body: `Match reminder: ${M.formatMatchDate(match.date)} - ${M.formatWarmupTime12h(match.time)} warm-up (${M.formatTime12h(match.time)} match) vs ${match.opponent} (${match.homeAway}) at ${match.location || "TBD"}${addr}.${match.notes ? `\n\n${match.notes}` : ""}`
+          body: parts.join("\n\n")
         };
       }
 
