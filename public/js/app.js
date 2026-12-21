@@ -753,18 +753,26 @@
       const filter = ui.scheduleFilter === "past" && pastMatches.length ? "past" : "upcoming";
       const visibleMatches = filter === "past" ? pastMatches : upcomingMatches;
 
-      const filterBarHtml = `
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px">
-          <div class="segmented" role="tablist" aria-label="Filter matches">
-            <button type="button" class="seg-btn ${filter === "upcoming" ? "active" : ""}" data-sched-filter="upcoming">Upcoming (${upcomingMatches.length})</button>
-            <button type="button" class="seg-btn ${filter === "past" ? "active" : ""}" data-sched-filter="past">Past (${pastMatches.length})</button>
-          </div>
-          ${
-            upcomingMatches.length
-              ? `<button type="button" class="btn btn-sm" id="btnCalAllUpcoming">📅 Add All to Calendar</button>`
-              : ""
-          }
-        </div>`;
+      const showPastToggle = pastMatches.length > 0;
+      const showAddAllCal = upcomingMatches.length > 1;
+      const filterBarHtml =
+        showPastToggle || showAddAllCal
+          ? `<div class="schedule-filter-bar">
+              ${
+                showPastToggle
+                  ? `<div class="segmented" role="tablist" aria-label="Filter matches">
+                      <button type="button" class="seg-btn ${filter === "upcoming" ? "active" : ""}" data-sched-filter="upcoming">Upcoming (${upcomingMatches.length})</button>
+                      <button type="button" class="seg-btn ${filter === "past" ? "active" : ""}" data-sched-filter="past">Past (${pastMatches.length})</button>
+                    </div>`
+                  : "<span></span>"
+              }
+              ${
+                showAddAllCal
+                  ? `<button type="button" class="btn btn-sm" id="btnCalAllUpcoming">📅 Add All to Calendar</button>`
+                  : ""
+              }
+            </div>`
+          : "";
 
       if (!visibleMatches.length) {
         bodyHtml =
@@ -804,7 +812,7 @@
                       <button type="button" class="avail-pill-btn ${st === "maybe" ? "active-maybe" : ""}" data-my-avail="${esc(m.id)}|maybe">? Maybe</button>
                       <button type="button" class="avail-pill-btn ${st === "unavailable" ? "active-unavailable" : ""}" data-my-avail="${esc(m.id)}|unavailable">✕ No</button>
                     </div>
-                    <div class="btn-row">
+                    <div class="unified-note-row">
                       <button type="button" class="btn-note-labeled ${note ? "has-note" : ""}" data-note-avail="${esc(m.id)}|${esc(mePlayer.id)}">
                         ${note ? "📝 Edit Note" : "+ Add Note"}
                       </button>
@@ -815,42 +823,46 @@
 
             return `
               <article class="unified-match-card">
-                <div class="unified-match-top">
-                  <div style="display:flex;gap:12px;align-items:flex-start;flex:1;min-width:0;max-width:100%">
-                    <div class="match-date-box tabular">
-                      <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
-                      <div class="match-date-num">${esc((dateParts[1] || m.date || "").trim())}</div>
+                <div class="unified-match-header">
+                  <div class="match-date-box tabular">
+                    <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
+                    <div class="match-date-num">${esc((dateParts[1] || m.date || "").trim())}</div>
+                  </div>
+                  <div class="match-main">
+                    <div class="match-title-row">
+                      <span class="match-opponent">vs ${esc(m.opponent)}</span>
+                      <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
+                      ${myCourt ? `<span class="badge badge-ntrp">Playing ${esc(M.formatCourtLabel(myCourt.key))}</span>` : ""}
+                      ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
                     </div>
-                    <div class="match-main">
-                      <div class="match-title-row">
-                        <span>vs ${esc(m.opponent)}</span>
-                        <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
-                        ${myCourt ? `<span class="badge badge-ntrp">Playing ${esc(M.formatCourtLabel(myCourt.key))}</span>` : ""}
-                        ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
+                    <div class="unified-match-details">
+                      <div class="unified-detail-line">
+                        <span class="detail-ico" aria-hidden="true">⏰</span>
+                        <span class="tabular"><strong>${esc(M.formatWarmupTime12h(m.time))}</strong> warm-up <span class="detail-muted">(${esc(M.formatTime12h(m.time))} match)</span></span>
                       </div>
-                      <div class="match-meta-row" style="margin-top:5px;font-size:0.9rem;color:var(--ink-700)">
-                        <span class="tabular">⏰ <strong>${esc(M.formatWarmupTime12h(m.time))}</strong> warm-up (${esc(M.formatTime12h(m.time))} match)</span>
-                        <span>📍 ${
+                      <div class="unified-detail-line">
+                        <span class="detail-ico" aria-hidden="true">📍</span>
+                        <span>${
                           mapsUrl
                             ? `<a class="maps-inline-link" href="${esc(mapsUrl)}" target="_blank" rel="noopener noreferrer">${esc(m.location || m.address)} — Directions ↗</a>`
                             : esc(m.location || "TBD")
                         }</span>
                       </div>
-                      <div class="match-meta-row" style="margin-top:4px">
-                        <span>✅ ${yes} yes</span>
-                        <span>🎾 Lineup ${assigned}/${needed}</span>
-                        ${note ? `<span>📝 <em>${esc(note)}</em></span>` : ""}
-                      </div>
                     </div>
-                  </div>
-                  <div class="btn-row">
-                    <button type="button" class="btn btn-sm btn-primary" data-open-match="${esc(m.id)}|lineup">Lineup</button>
-                    <button type="button" class="btn btn-sm" data-open-match="${esc(m.id)}|scores">🏆 Score</button>
-                    ${filter === "upcoming" ? `<button type="button" class="btn btn-sm" data-cal-match="${esc(m.id)}" title="Add to phone calendar">📅 Calendar</button>` : ""}
-                    ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(m.id)}">Edit</button>` : ""}
+                    <div class="unified-match-stats">
+                      <span>✅ ${yes} yes</span>
+                      <span>🎾 Lineup ${assigned}/${needed}</span>
+                      ${note ? `<span class="unified-note-preview">📝 <em>${esc(note)}</em></span>` : ""}
+                    </div>
                   </div>
                 </div>
                 ${availRowHtml}
+                <div class="unified-match-actions">
+                  <button type="button" class="btn btn-sm btn-primary" data-open-match="${esc(m.id)}|lineup">Lineup</button>
+                  <button type="button" class="btn btn-sm" data-open-match="${esc(m.id)}|scores">🏆 Score</button>
+                  ${filter === "upcoming" ? `<button type="button" class="btn btn-sm" data-cal-match="${esc(m.id)}" title="Add to phone calendar">📅 Calendar</button>` : ""}
+                  ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(m.id)}">✏️ Edit</button>` : ""}
+                </div>
               </article>`;
           })
           .join("");

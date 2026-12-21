@@ -1691,12 +1691,22 @@ button {
 }
 
 /* Unified Schedule + Availability Match Card */
+.schedule-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
 .unified-match-card {
   border: 1.5px solid var(--border);
   border-radius: var(--radius-md);
   background: #FFFFFF;
   padding: 16px;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
   transition: border-color 0.15s, box-shadow 0.15s;
 }
@@ -1706,11 +1716,89 @@ button {
   box-shadow: 0 3px 12px rgba(22, 78, 148, 0.08);
 }
 
-.unified-match-top {
+.unified-match-header {
   display: flex;
   align-items: flex-start;
-  justify-content: space-between;
   gap: 12px;
+  width: 100%;
+  min-width: 0;
+}
+
+.unified-match-header .match-date-box {
+  flex-shrink: 0;
+}
+
+.unified-match-header .match-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.match-opponent {
+  font-size: 1.04rem;
+  font-weight: 800;
+  color: var(--navy-900);
+  overflow-wrap: anywhere;
+}
+
+.unified-match-details {
+  display: grid;
+  gap: 5px;
+  margin-top: 7px;
+  font-size: 0.9rem;
+  line-height: 1.4;
+  color: var(--ink-700);
+}
+
+.unified-detail-line {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+
+.unified-detail-line > span:last-child {
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.detail-ico {
+  flex-shrink: 0;
+  line-height: 1.35;
+}
+
+.detail-muted {
+  color: var(--ink-500);
+}
+
+.unified-match-stats {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  margin-top: 8px;
+  font-size: 0.84rem;
+  color: var(--ink-500);
+  font-weight: 600;
+}
+
+.unified-note-preview {
+  color: var(--ink-700);
+  overflow-wrap: anywhere;
+}
+
+.unified-match-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-top: 10px;
+  border-top: 1px solid #EDF1F7;
+}
+
+.unified-note-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
@@ -1726,7 +1814,7 @@ button {
 
 .avail-3grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(84px, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   flex: 1;
   max-width: 380px;
@@ -1770,9 +1858,7 @@ button {
 }
 
 .maps-inline-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
+  display: inline;
   color: var(--court-blue);
   font-weight: 700;
   text-decoration: underline;
@@ -1967,6 +2053,28 @@ button {
 @media (max-width: 540px) {
   .welcome-name-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .unified-match-card {
+    padding: 14px;
+    gap: 11px;
+  }
+  .unified-match-header .match-date-box {
+    min-width: 64px;
+    padding: 7px 8px;
+  }
+  .unified-avail-bar {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .unified-note-row .btn-note-labeled {
+    min-height: 40px;
+    padding: 6px 12px;
+  }
+  .unified-match-actions .btn {
+    flex: 1 1 auto;
+    min-height: 40px;
+    justify-content: center;
   }
   .avail-3grid {
     max-width: 100%;
