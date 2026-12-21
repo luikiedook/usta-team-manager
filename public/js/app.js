@@ -602,6 +602,7 @@
               <div class="btn-row" style="margin-top:12px">
                 <button type="button" class="btn btn-sm" data-open-match="${esc(nextMatch.id)}|lineup">View Lineup &amp; Scores →</button>
                 <button type="button" class="btn btn-sm" data-cal-match="${esc(nextMatch.id)}">📅 + Calendar</button>
+                ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(nextMatch.id)}">✏️ Edit Match</button>` : ""}
               </div>
             </div>
 
@@ -658,6 +659,7 @@
                 <div class="tabular" style="font-size:0.74rem;color:var(--court-blue);font-weight:700">${esc(M.formatWarmupTime12h(m.time))}</div>
                 <div style="font-size:0.75rem;color:var(--ink-700);font-weight:700;max-width:120px;overflow:hidden;text-overflow:ellipsis;margin:0 auto">${esc(m.opponent)}</div>
                 <div style="font-size:0.7rem;color:var(--ink-500)">${esc(m.homeAway)} • ${needed} needed</div>
+                ${isCap ? `<button type="button" class="btn btn-sm" style="margin-top:5px;padding:3px 8px;font-size:0.72rem" data-edit-match="${esc(m.id)}">✏️ Edit</button>` : ""}
               </th>`;
           })
           .join("");
@@ -1689,7 +1691,7 @@
                 const remWx = requestMatchWeather(match);
                 let wxHint = "Loading forecast...";
                 if (remWx && remWx.status === "ok") wxHint = remWx.summaryText;
-                else if (remWx && remWx.status === "too_far") wxHint = "Available within 15 days of match";
+                else if (remWx && remWx.message) wxHint = remWx.message;
                 else if (remWx) wxHint = "Forecast unavailable for this match";
                 return `
                   <div class="msg-weather-opt">
@@ -2162,6 +2164,7 @@
             teamScore: body.querySelector("#mScore").value.trim(),
             notes: body.querySelector("#mNotes").value.trim()
           });
+          ui.weatherRequestedKeys.clear();
           closeDialog();
           showToast(existing ? "Match updated" : "Match added");
         });
@@ -2651,7 +2654,10 @@
     const addMatch = root.querySelector("#btnAddMatch");
     if (addMatch) addMatch.addEventListener("click", () => openMatchModal(null));
     root.querySelectorAll("[data-edit-match]").forEach((b) => {
-      b.addEventListener("click", () => openMatchModal(b.getAttribute("data-edit-match")));
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        openMatchModal(b.getAttribute("data-edit-match"));
+      });
     });
 
     // Jump to Sync sub-tab

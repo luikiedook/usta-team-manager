@@ -1,8 +1,8 @@
 (function (global) {
   "use strict";
 
-  const GEO_CACHE_KEY = "courtside_geo_cache_v1";
-  const WEATHER_CACHE_KEY = "courtside_weather_cache_v1";
+  const GEO_CACHE_KEY = "courtside_geo_cache_v2";
+  const WEATHER_CACHE_KEY = "courtside_weather_cache_v2";
   const GEO_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
   const WEATHER_TTL_MS = 30 * 60 * 1000; // 30 minutes
 
@@ -19,6 +19,10 @@
     VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
     DC: "District of Columbia"
   };
+
+  const STATE_NAME_LOOKUP = Object.fromEntries(
+    Object.values(US_STATES).map((name) => [name.toLowerCase(), name])
+  );
 
   const memoryCache = new Map();
   const inFlight = new Map();
@@ -90,14 +94,34 @@
     return best;
   }
 
-  function extractCityState(text) {
+  function extractCityStateOrZip(text) {
     const s = String(text || "").trim();
     if (!s) return null;
-    // Match "City, ST" or "City, ST 12345"
-    const m = s.match(/([A-Za-z][A-Za-z.\s-]{1,40}),\s*([A-Z]{2})(?:\s+\d{5})?\b/);
-    if (m) {
-      return { city: m[1].trim(), stateCode: m[2].toUpperCase(), stateName: US_STATES[m[2].toUpperCase()] || "" };
+
+    // 1. "City, ST" (case-insensitive)
+    const abbr = s.match(/([A-Za-z][A-Za-z.\s-]{1,40}),\s*([A-Za-z]{2})(?:\s+\d{5})?\b/);
+    if (abbr) {
+      const code = abbr[2].toUpperCase();
+      if (US_STATES[code]) {
+        return { query: abbr[1].trim(), stateName: US_STATES[code] };
+      }
     }
+
+    // 2. "City, Full State" (e.g., "Austin, Texas")
+    const full = s.match(/([A-Za-z][A-Za-z.\s-]{1,40}),\s*([A-Za-z\s]{3,24})\b/);
+    if (full) {
+      const st = STATE_NAME_LOOKUP[full[2].trim().toLowerCase()];
+      if (st) {
+        return { query: full[1].trim(), stateName: st };
+      }
+    }
+
+    // 3. 5-digit US ZIP code
+    const zip = s.match(/\b(\d{5})(?:-\d{4})?\b/);
+    if (zip) {
+      return { query: zip[1], stateName: "" };
+    }
+
     return null;
   }
 
@@ -116,23 +140,64 @@
     writeStorageJson(GEO_CACHE_KEY, store);
   }
 
-  async function geocodeWithNominatim(query) {
-    const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=${encodeURIComponent(query)}`;
-    const res = await fetch(url, { headers: { Accept: "application/json" } });
+  /**
+   * Tier 1: ArcGIS World Geocoding public endpoint — excels at US tennis clubs,
+   * POIs ("grey rock tennis club"), street addresses, cities, and ZIPs.
+   */
+  async function geocodeWithArcGis(query) {
+    const url =
+      `https://geocode.arcgis.com/arcgis/rest/services/World/GeocodeServer/findAddressCandidates` +
+      `?f=json&singleLine=${encodeURIComponent(query)}&countryCode=USA&maxLocations=3`;
+    const res = await fetch(url);
     if (!res.ok) return null;
     const data = await res.json();
-    if (Array.isArray(data) && data.length > 0) {
-      const lat = parseFloat(data[0].lat);
-      const lon = parseFloat(data[0].lon);
-      if (!isNaN(lat) && !isNaN(lon)) {
-        return { lat, lon, placeLabel: query };
-      }
-    }
-    return null;
+    const candidates = Array.isArray(data && data.candidates) ? data.candidates : [];
+    const best = candidates.find(
+      (c) =>
+        c &&
+        c.location &&
+        typeof c.location.y === "number" &&
+        typeof c.location.x === "number" &&
+        (typeof c.score !== "number" || c.score >= 70)
+    );
+    if (!best) return null;
+    return {
+      lat: best.location.y,
+      lon: best.location.x,
+      placeLabel: best.address || query
+    };
   }
 
-  async function geocodeWithOpenMeteo(city, stateName) {
-    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=8&language=en&format=json`;
+  /**
+   * Tier 2: Photon (Komoot OpenStreetMap geocoder) — CORS-enabled, filtered to US results.
+   */
+  async function geocodeWithPhotonUs(query) {
+    const url = `https://photon.komoot.io/api/?q=${encodeURIComponent(query)}&limit=8`;
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const features = Array.isArray(data && data.features) ? data.features : [];
+    const usHit = features.find(
+      (f) =>
+        f &&
+        f.properties &&
+        String(f.properties.countrycode || "").toUpperCase() === "US" &&
+        f.geometry &&
+        Array.isArray(f.geometry.coordinates) &&
+        f.geometry.coordinates.length >= 2
+    );
+    if (!usHit) return null;
+    const [lon, lat] = usHit.geometry.coordinates;
+    const props = usHit.properties;
+    const placeLabel = [props.name, props.city, props.state].filter(Boolean).join(", ");
+    return { lat, lon, placeLabel: placeLabel || query };
+  }
+
+  /**
+   * Tier 3: Open-Meteo Geocoding — fast & reliable for US cities and 5-digit ZIP codes.
+   */
+  async function geocodeWithOpenMeteo(query, stateName) {
+    const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(query)}&count=8&language=en&format=json`;
     const res = await fetch(url);
     if (!res.ok) return null;
     const data = await res.json();
@@ -164,43 +229,41 @@
     const loc = String((match && match.location) || "").trim();
     const homeFac = String((team && team.homeFacility) || "").trim();
 
+    const hasRegion = (s) => /,\s*[A-Za-z]{2}\b|\b\d{5}\b/.test(s);
     const candidates = [];
-    const hasRegion = (s) => /,\s*[A-Z]{2}\b|\b\d{5}\b/.test(s);
 
+    if (loc && addr) {
+      candidates.push(`${loc}, ${addr}`);
+    }
     if (addr) {
       candidates.push(hasRegion(addr) || !fallbackCity ? addr : `${addr}, ${fallbackCity}`);
+      candidates.push(addr);
     }
     if (loc) {
       candidates.push(hasRegion(loc) || !fallbackCity ? loc : `${loc}, ${fallbackCity}`);
+      candidates.push(loc);
     }
     if (fallbackCity) {
       candidates.push(fallbackCity);
     }
     if (homeFac) {
       candidates.push(hasRegion(homeFac) || !fallbackCity ? homeFac : `${homeFac}, ${fallbackCity}`);
+      candidates.push(homeFac);
     }
 
     const uniqueCandidates = Array.from(new Set(candidates.map((c) => c.trim()).filter(Boolean)));
     if (!uniqueCandidates.length) return null;
 
-    // 1. Check localStorage cache for any candidate first
+    // 1. Check localStorage cache first
     for (const q of uniqueCandidates) {
       const cached = getCachedGeo(q.toLowerCase());
       if (cached) return cached;
     }
 
-    // 2. Try Open-Meteo city/state geocoding first if a clean city/state is available (fast & reliable)
-    const cityCandidate =
-      extractCityState(addr) ||
-      extractCityState(loc) ||
-      extractCityState(fallbackCity) ||
-      extractCityState(homeFac);
-
-    // Try Nominatim for exact club/street address first when available, then fall back to Open-Meteo city
-    for (const q of uniqueCandidates.slice(0, 2)) {
-      if (q === fallbackCity) continue;
+    // 2. Tier 1: ArcGIS World Geocoder (finds clubs like "grey rock tennis club" & street addresses)
+    for (const q of uniqueCandidates.slice(0, 3)) {
       try {
-        const hit = await geocodeWithNominatim(q);
+        const hit = await geocodeWithArcGis(q);
         if (hit) {
           saveCachedGeo(q.toLowerCase(), hit);
           return hit;
@@ -208,25 +271,33 @@
       } catch (_) {}
     }
 
-    if (cityCandidate) {
+    // 3. Tier 2: Photon US (OSM POI fallback)
+    for (const q of uniqueCandidates.slice(0, 2)) {
       try {
-        const hit = await geocodeWithOpenMeteo(cityCandidate.city, cityCandidate.stateName);
+        const hit = await geocodeWithPhotonUs(q);
         if (hit) {
-          const cacheKey = (uniqueCandidates[0] || `${cityCandidate.city}, ${cityCandidate.stateCode}`).toLowerCase();
-          saveCachedGeo(cacheKey, hit);
+          saveCachedGeo(q.toLowerCase(), hit);
           return hit;
         }
       } catch (_) {}
     }
 
-    // Last resort: try Open-Meteo on first candidate token
-    try {
-      const hit = await geocodeWithOpenMeteo(uniqueCandidates[0], "");
-      if (hit) {
-        saveCachedGeo(uniqueCandidates[0].toLowerCase(), hit);
-        return hit;
-      }
-    } catch (_) {}
+    // 4. Tier 3: Open-Meteo city/ZIP fallback
+    const cityOrZip =
+      extractCityStateOrZip(addr) ||
+      extractCityStateOrZip(loc) ||
+      extractCityStateOrZip(fallbackCity) ||
+      extractCityStateOrZip(homeFac);
+
+    if (cityOrZip) {
+      try {
+        const hit = await geocodeWithOpenMeteo(cityOrZip.query, cityOrZip.stateName);
+        if (hit) {
+          saveCachedGeo(uniqueCandidates[0].toLowerCase(), hit);
+          return hit;
+        }
+      } catch (_) {}
+    }
 
     return null;
   }
@@ -251,10 +322,12 @@
 
   function saveMatchWeather(key, result) {
     const stamped = { ...result, fetchedAt: Date.now() };
-    memoryCache.set(key, stamped);
+    // Never cache transient errors so edits or retries resolve immediately
+    if (result.status === "ok" || result.status === "too_far" || result.status === "past") {
+      memoryCache.set(key, stamped);
+    }
     if (result.status === "ok" || result.status === "too_far") {
       const persisted = readStorageJson(WEATHER_CACHE_KEY);
-      // Keep cache bounded to most recent 20 entries
       const keys = Object.keys(persisted);
       if (keys.length > 20) {
         keys
@@ -284,7 +357,7 @@
           return saveMatchWeather(key, { status: "error", message: "Match date TBD" });
         }
         if (diffDays < 0) {
-          return saveMatchWeather(key, { status: "past", message: "Match already played" });
+          return saveMatchWeather(key, { status: "past", message: "Match date is in the past" });
         }
         if (diffDays > 15) {
           return saveMatchWeather(key, {
@@ -295,7 +368,10 @@
 
         const geo = await resolveCoordinates(match, team, players);
         if (!geo) {
-          return saveMatchWeather(key, { status: "error", message: "Could not locate match facility" });
+          return saveMatchWeather(key, {
+            status: "error",
+            message: "Could not locate facility — add a city, state, or ZIP on the match"
+          });
         }
 
         const url =
@@ -368,7 +444,7 @@
         });
       } catch (err) {
         console.warn("Weather fetch failed:", err && err.message ? err.message : err);
-        return saveMatchWeather(key, { status: "error", message: "Weather unavailable" });
+        return saveMatchWeather(key, { status: "error", message: "Weather service temporarily unavailable" });
       } finally {
         inFlight.delete(key);
       }
