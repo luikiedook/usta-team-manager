@@ -149,3 +149,10 @@ The included `firestore.rules` file provides prototype Security Rules that:
 - Store Captain PIN verification hashes in a non-listable `captain_pins` subcollection with automatic device revocation when the PIN is rotated
 
 Review and verify `firestore.rules` before sharing your deployment broadly.
+
+---
+
+## Support This Project
+If you find CourtSide USTA helpful for managing your tennis team, consider supporting its development:
+
+[![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20a%20Coffee-ffdd00?style=for-the-badge&logo=buy-me-a-coffee&logoColor=black)](https://buymeacoffee.com/luikiedook)
