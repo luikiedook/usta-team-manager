@@ -38,6 +38,14 @@
   box-sizing: border-box;
 }
 
+html {
+  font-size: 16px;
+}
+
+html.text-large {
+  font-size: 18.5px;
+}
+
 html, body {
   margin: 0;
   padding: 0;
@@ -1688,6 +1696,232 @@ button {
   min-height: 48px;
   font-size: 0.96rem !important;
   font-weight: 800 !important;
+}
+
+/* Offline Banner */
+.offline-banner {
+  background: #8A5300;
+  color: #FFF9EC;
+  text-align: center;
+  padding: 8px 14px;
+  font-size: 0.86rem;
+  font-weight: 700;
+}
+
+/* 1-Tap Lineup Confirmation & Hero Note Controls */
+.hero-confirm-row {
+  margin-top: 10px;
+}
+
+.btn-confirm-spot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  border: 2px solid var(--navy-900);
+  background: var(--navy-900);
+  color: #FFFFFF;
+  font-size: 0.92rem;
+  font-weight: 800;
+  transition: transform 0.08s, background 0.14s, border-color 0.14s;
+}
+
+.btn-confirm-spot:hover {
+  filter: brightness(1.08);
+}
+
+.btn-confirm-spot.is-confirmed {
+  background: var(--green);
+  border-color: #0D5E38;
+  color: #FFFFFF;
+}
+
+.btn-confirm-sm {
+  min-height: 34px;
+  padding: 5px 11px;
+  font-size: 0.8rem;
+  border-radius: 8px;
+}
+
+.hero-stat-btn {
+  cursor: pointer;
+  border: 1px solid rgba(212, 242, 56, 0.55);
+  background: rgba(212, 242, 56, 0.18);
+  color: var(--volt);
+  font-weight: 800;
+}
+
+.hero-stat-btn:hover {
+  background: rgba(212, 242, 56, 0.28);
+}
+
+.hero-note-row {
+  margin-top: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.hero-note-btn {
+  min-height: 38px;
+  padding: 6px 11px;
+  border-radius: 9px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: #F4F8FD;
+  font-size: 0.84rem;
+  font-weight: 700;
+  text-align: center;
+}
+
+.hero-note-btn:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.hero-note-btn.has-note {
+  border-color: rgba(212, 242, 56, 0.55);
+  color: var(--volt);
+}
+
+.hero-note-preview {
+  font-size: 0.8rem;
+  color: rgba(255, 255, 255, 0.84);
+  font-style: italic;
+  overflow-wrap: anywhere;
+}
+
+/* Schedule Card Weather Chip, Needs Score, Notes Link */
+.card-weather-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: 2px;
+  padding: 4px 9px;
+  border-radius: 8px;
+  background: #F1F6FC;
+  border: 1px solid #D8E5F5;
+  color: var(--ink-700);
+  font-size: 0.8rem;
+  font-weight: 600;
+}
+
+.card-weather-chip.is-rain-risk {
+  background: var(--amber-bg);
+  border-color: #F2D08B;
+  color: var(--amber);
+}
+
+.badge-needs-score {
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px solid #F2D08B;
+}
+
+.badge-notes-link {
+  background: #EEF4FC;
+  color: var(--court-blue);
+  border: 1px solid #B9D2F0;
+  cursor: pointer;
+}
+
+.badge-notes-link:hover {
+  background: #E1EEFC;
+}
+
+.needs-score-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+/* Captain Player Notes Summary Box in Lineup */
+.captain-notes-callout {
+  background: #F5F9FF;
+  border: 1.5px solid #B9D2F0;
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.captain-notes-head {
+  font-size: 0.88rem;
+  font-weight: 800;
+  color: var(--court-blue);
+  margin-bottom: 8px;
+}
+
+.captain-notes-list {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  font-size: 0.86rem;
+  color: var(--ink-700);
+}
+
+.captain-notes-list li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Court Confirmation Pills */
+.court-confirm-strip {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.confirm-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.confirm-pill.is-confirmed {
+  background: var(--green-bg);
+  color: var(--green);
+  border: 1px solid #B5E4CC;
+}
+
+.confirm-pill.is-pending {
+  background: #F2F5F9;
+  color: var(--ink-500);
+  border: 1px solid #DCE3EC;
+}
+
+/* USTA Playoff Eligibility Pill */
+.playoff-pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px solid #F2D08B;
+}
+
+.playoff-pill.is-eligible {
+  background: var(--green-bg);
+  color: var(--green);
+  border-color: #B5E4CC;
 }
 
 /* Unified Schedule + Availability Match Card */

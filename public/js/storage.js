@@ -13,6 +13,7 @@
       this.listeners = new Set();
       this.fb = null; // { app, auth, db, teamId, unsubs: [] }
       this.firebaseError = null;
+      this._memberSyncPromise = Promise.resolve();
     }
 
     subscribe(fn) {
@@ -51,12 +52,18 @@
       } catch (_) {}
       if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
         const uid = this.fb.auth.currentUser.uid;
-        this._fbSetDoc(["teams", this.fb.teamId, "members", uid], {
+        const p = this._fbSetDoc(["teams", this.fb.teamId, "members", uid], {
           uid,
           playerId: String(session.currentPlayerId || "").slice(0, 64),
           joinedAt: this.fb.serverTimestamp()
-        }).catch(() => {});
+        }).catch((err) => {
+          console.warn("Could not sync member playerId:", err && err.message ? err.message : err);
+        });
+        this._memberSyncPromise = p;
+        return p;
       }
+      this._memberSyncPromise = Promise.resolve();
+      return this._memberSyncPromise;
     }
 
     getSavedFirebaseConfig() {
@@ -212,7 +219,29 @@
       if (!parsed.team.captainPinHash) {
         parsed.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
       }
-      this.state = parsed;
+      const prevState = this.state;
+      this.state = {
+        ...parsed,
+        team: {
+          ...parsed.team,
+          id: (this.fb && this.fb.teamId) || parsed.team.id || this.getDefaultTeamId(),
+          ownerUid: (prevState && prevState.team && prevState.team.ownerUid) || parsed.team.ownerUid,
+          captainUids: (prevState && prevState.team && prevState.team.captainUids) || parsed.team.captainUids,
+          pinSynced: (prevState && prevState.team && prevState.team.pinSynced) || parsed.team.pinSynced
+        }
+      };
+
+      if (this.mode === "firebase" && this.fb) {
+        try {
+          await this._fbPushEntireLocalStateToCloud();
+        } catch (err) {
+          this.state = prevState;
+          this.persistLocal();
+          this.notify();
+          throw new Error(`Cloud restore failed (make sure Captain Mode is unlocked): ${err && err.message ? err.message : err}`);
+        }
+      }
+
       this.persistLocal();
       this.notify();
     }
@@ -436,6 +465,53 @@
       }
     }
 
+    async mergePlayers(incomingPlayers) {
+      const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const existingByName = new Map(this.state.players.map((p) => [norm(p.name), p]));
+      const touched = [];
+      let added = 0;
+      let updated = 0;
+
+      (incomingPlayers || []).forEach((inc) => {
+        const key = norm(inc.name);
+        if (!key) return;
+        const ex = existingByName.get(key);
+        if (ex) {
+          const merged = {
+            ...ex,
+            name: inc.name || ex.name,
+            ntrp: inc.ntrp || ex.ntrp || "4.0",
+            ratingType: inc.ratingType || ex.ratingType || "C",
+            isCaptain: Boolean(ex.isCaptain || inc.isCaptain),
+            active: true,
+            cityState: inc.cityState || ex.cityState || "",
+            phone: inc.phone || ex.phone || "",
+            email: inc.email || ex.email || ""
+          };
+          const idx = this.state.players.findIndex((p) => p.id === ex.id);
+          if (idx >= 0) this.state.players[idx] = merged;
+          touched.push(merged);
+          updated += 1;
+        } else {
+          const created = { ...inc, active: true };
+          this.state.players.push(created);
+          existingByName.set(key, created);
+          touched.push(created);
+          added += 1;
+        }
+      });
+
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase") {
+        for (const p of touched) {
+          await this._fbWritePlayer(p);
+        }
+      }
+      return { added, updated, total: this.state.players.length };
+    }
+
     async upsertMatch(match) {
       const idx = this.state.matches.findIndex((m) => m.id === match.id);
       if (idx >= 0) {
@@ -543,28 +619,125 @@
       }
     }
 
-    async setAvailability(matchId, playerId, status, note) {
+    async mergeSeasonMatches(seasonId, incomingMatches) {
+      const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+      const seasonExisting = this.state.matches.filter((m) => m.seasonId === seasonId);
+      const matchedIds = new Set();
+      const touched = [];
+      let added = 0;
+      let updated = 0;
+
+      const findExisting = (inc) => {
+        if (inc.matchNumber) {
+          const byNum = seasonExisting.find((m) => !matchedIds.has(m.id) && m.matchNumber && m.matchNumber === inc.matchNumber);
+          if (byNum) return byNum;
+        }
+        if (inc.date && inc.opponent) {
+          const byDateOpp = seasonExisting.find(
+            (m) => !matchedIds.has(m.id) && m.date === inc.date && norm(m.opponent) === norm(inc.opponent)
+          );
+          if (byDateOpp) return byDateOpp;
+        }
+        if (inc.opponent) {
+          const candidates = seasonExisting.filter(
+            (m) => !matchedIds.has(m.id) && norm(m.opponent) === norm(inc.opponent) && m.homeAway === inc.homeAway
+          );
+          if (candidates.length === 1) return candidates[0];
+        }
+        return null;
+      };
+
+      (incomingMatches || []).forEach((inc) => {
+        const ex = findExisting(inc);
+        if (ex) {
+          matchedIds.add(ex.id);
+          const merged = {
+            ...ex,
+            seasonId,
+            matchNumber: inc.matchNumber || ex.matchNumber || "",
+            date: inc.date || ex.date || "",
+            time: inc.time || ex.time || "13:00",
+            opponent: inc.opponent || ex.opponent,
+            homeAway: inc.homeAway || ex.homeAway || "Home",
+            location: inc.location || ex.location || "",
+            address: ex.address || inc.address || "",
+            opposingCaptainName: inc.opposingCaptainName || ex.opposingCaptainName || "",
+            opposingCaptainPhone: inc.opposingCaptainPhone || ex.opposingCaptainPhone || "",
+            teamScore: ex.teamScore || inc.teamScore || "",
+            status: ex.status === "completed" ? "completed" : (inc.status || ex.status || "scheduled")
+          };
+          const idx = this.state.matches.findIndex((m) => m.id === ex.id);
+          if (idx >= 0) this.state.matches[idx] = merged;
+          touched.push(merged);
+          updated += 1;
+        } else {
+          const created = { ...inc, seasonId };
+          this.state.matches.push(created);
+          touched.push(created);
+          added += 1;
+        }
+      });
+
+      this.state.matches.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase") {
+        for (const m of touched) {
+          await this._fbWriteMatch(m);
+        }
+      }
+      return { added, updated, total: this.state.matches.filter((m) => m.seasonId === seasonId).length };
+    }
+
+    async setAvailability(matchId, playerId, status, note, extra) {
       const key = `${matchId}_${playerId}`;
-      const existing = this.state.availability[key] || {};
+      const hadExisting = Object.prototype.hasOwnProperty.call(this.state.availability, key);
+      const prevEntry = hadExisting ? { ...this.state.availability[key] } : null;
+      const existing = prevEntry || {};
+      const nextConfirmed =
+        extra && typeof extra.confirmed === "boolean"
+          ? extra.confirmed
+          : status === "unavailable"
+          ? false
+          : Boolean(existing.confirmed);
+
       const entry = {
         matchId,
         playerId,
         status,
         note: typeof note === "string" ? note : (existing.note || ""),
+        confirmed: nextConfirmed,
         updatedAt: new Date().toISOString()
       };
       this.state.availability[key] = entry;
       this.persistLocal();
       this.notify();
-      if (this.mode === "firebase") {
-        await this._fbSetDoc(["teams", this.fb.teamId, "availability", key], {
-          matchId,
-          playerId,
-          status,
-          note: entry.note.slice(0, 200),
-          updatedByUid: this.fb.auth.currentUser ? this.fb.auth.currentUser.uid : "",
-          updatedAt: this.fb.serverTimestamp()
-        });
+
+      if (this.mode === "firebase" && this.fb) {
+        try {
+          if (this._memberSyncPromise) {
+            await this._memberSyncPromise;
+          }
+          await this._fbSetDoc(["teams", this.fb.teamId, "availability", key], {
+            matchId,
+            playerId,
+            status,
+            note: entry.note.slice(0, 200),
+            confirmed: Boolean(entry.confirmed),
+            updatedByUid: this.fb.auth.currentUser ? this.fb.auth.currentUser.uid : "",
+            updatedAt: this.fb.serverTimestamp()
+          });
+        } catch (err) {
+          if (hadExisting) {
+            this.state.availability[key] = prevEntry;
+          } else {
+            delete this.state.availability[key];
+          }
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
@@ -885,6 +1058,7 @@
         status: ["scheduled", "completed", "rained_out"].includes(m.status) ? m.status : "scheduled",
         teamScore: String(m.teamScore || "").slice(0, 30),
         notes: String(m.notes || "").slice(0, 500),
+        ballsAssignedTo: String(m.ballsAssignedTo || "").slice(0, 80),
         formatOverride: m.formatOverride || null,
         lineup: m.lineup || {},
         courtScores: m.courtScores || {},
@@ -931,6 +1105,7 @@
           playerId: av.playerId,
           status: av.status,
           note: String(av.note || "").slice(0, 200),
+          confirmed: Boolean(av.confirmed),
           updatedByUid: this.fb.auth.currentUser ? this.fb.auth.currentUser.uid : "",
           updatedAt: this.fb.serverTimestamp()
         });

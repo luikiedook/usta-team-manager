@@ -68,6 +68,23 @@
     return (Number(singlesCount) || 0) + (Number(doublesCount) || 0) * 2;
   }
 
+  function getLocalTodayIso() {
+    const now = new Date();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  }
+
+  function isMatchDatePast(match) {
+    if (!match || !match.date || !/^\d{4}-\d{2}-\d{2}$/.test(match.date)) return false;
+    return match.date < getLocalTodayIso();
+  }
+
+  function isMatchPast(match) {
+    if (!match) return false;
+    if (match.status === "completed") return true;
+    if (match.status === "rained_out") return false;
+    return isMatchDatePast(match);
+  }
+
   function formatMatchDate(dateStr) {
     if (!dateStr) return "TBD";
     const parts = dateStr.split("-").map(Number);
@@ -241,15 +258,44 @@
     return ids;
   }
 
-  function getPlayerSeasonStats(playerId, matches, availabilityMap) {
+  function getPlayerSeasonStats(playerId, matches, availabilityMap, season) {
     let assigned = 0;
     let available = 0;
     let maybe = 0;
     let unavailable = 0;
+    let regularPlayed = 0;
+    let defaultWinsPlayed = 0;
 
-    matches.forEach((m) => {
+    (matches || []).forEach((m) => {
       const assignedSet = getAssignedPlayerIds(m);
-      if (assignedSet.has(playerId)) assigned += 1;
+      if (assignedSet.has(playerId)) {
+        assigned += 1;
+        // Count played matches for USTA 2-match playoff eligibility (max 1 default win counts)
+        let playerSlotKey = "";
+        if (m.lineup) {
+          for (const [k, arr] of Object.entries(m.lineup)) {
+            if (Array.isArray(arr) && arr.includes(playerId)) {
+              playerSlotKey = k;
+              break;
+            }
+          }
+        }
+        if (playerSlotKey && !isCourtDefaulted(m, playerSlotKey)) {
+          const ev = evaluateMatchScore(m, season);
+          const cEv = ev.perCourt[playerSlotKey];
+          const cRaw = m.courtScores && m.courtScores[playerSlotKey];
+          const rawOutcome = cRaw ? cRaw.outcome : "";
+          const hasCourtResult = Boolean(cEv && cEv.hasScore);
+          const isMatchFinished = m.status === "completed" || hasCourtResult;
+          if (isMatchFinished) {
+            if (rawOutcome === "default_win") {
+              defaultWinsPlayed += 1;
+            } else if (rawOutcome !== "default_loss" && rawOutcome !== "double_default") {
+              regularPlayed += 1;
+            }
+          }
+        }
+      }
       const key = `${m.id}_${playerId}`;
       const avail = availabilityMap[key];
       const status = avail ? avail.status : "pending";
@@ -258,7 +304,19 @@
       else if (status === "unavailable") unavailable += 1;
     });
 
-    return { assigned, available, maybe, unavailable, totalMatches: matches.length };
+    const played = regularPlayed + defaultWinsPlayed;
+    const playoffMatches = regularPlayed + Math.min(1, defaultWinsPlayed);
+
+    return {
+      assigned,
+      available,
+      maybe,
+      unavailable,
+      totalMatches: (matches || []).length,
+      played,
+      playoffMatches,
+      playoffEligible: playoffMatches >= 2
+    };
   }
 
   function parseScoreInt(val) {
@@ -516,6 +574,8 @@
       };
     });
 
+    const pairMap = {};
+
     (matches || []).forEach((match) => {
       const ev = evaluateMatchScore(match, season);
       const isScored = match.status === "completed" || ev.courtsRecorded > 0 || Boolean(ev.result);
@@ -552,6 +612,34 @@
           rec.setsW += cEv.setsUs;
           rec.setsL += cEv.setsThem;
         });
+
+        // Aggregate doubles partner chemistry
+        if (slot.type === "doubles") {
+          const validPair = pids.filter((pid) => pid && pid !== DEFAULT_LINE_MARKER && pMap[pid]);
+          if (validPair.length === 2 && validPair[0] !== validPair[1]) {
+            const sortedIds = validPair.slice().sort();
+            const pairKey = sortedIds.join("|");
+            if (!pairMap[pairKey]) {
+              const names = sortedIds
+                .map((id) => pMap[id].name)
+                .sort((a, b) => a.localeCompare(b))
+                .join(" & ");
+              pairMap[pairKey] = {
+                key: pairKey,
+                playerIds: sortedIds,
+                names,
+                wins: 0,
+                losses: 0,
+                setsW: 0,
+                setsL: 0
+              };
+            }
+            if (cEv.outcome === "win") pairMap[pairKey].wins += 1;
+            else pairMap[pairKey].losses += 1;
+            pairMap[pairKey].setsW += cEv.setsUs;
+            pairMap[pairKey].setsL += cEv.setsThem;
+          }
+        }
       });
     });
 
@@ -565,6 +653,14 @@
         return a.name.localeCompare(b.name);
       });
 
+    const doublesPairs = Object.values(pairMap).sort((a, b) => {
+      if (b.wins !== a.wins) return b.wins - a.wins;
+      const pctA = a.wins / Math.max(1, a.wins + a.losses);
+      const pctB = b.wins / Math.max(1, b.wins + b.losses);
+      if (pctB !== pctA) return pctB - pctA;
+      return a.names.localeCompare(b.names);
+    });
+
     return {
       teamWins,
       teamLosses,
@@ -576,7 +672,8 @@
       gamesWon,
       gamesLost,
       playerRecords,
-      playerRecordsById: pMap
+      playerRecordsById: pMap,
+      doublesPairs
     };
   }
 
@@ -933,6 +1030,9 @@
     getCourtSlots,
     getMatchFormat,
     getTotalSpots,
+    getLocalTodayIso,
+    isMatchDatePast,
+    isMatchPast,
     formatMatchDate,
     formatMatchDateFull,
     formatTime12h,

@@ -146,6 +146,9 @@
         if (weatherSummary) {
           parts.push(`Forecast: ${weatherSummary}.`);
         }
+        if (match.ballsAssignedTo) {
+          parts.push(`Match balls: ${match.ballsAssignedTo}.`);
+        }
         if (match.notes) {
           parts.push(match.notes);
         }

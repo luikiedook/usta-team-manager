@@ -84,6 +84,7 @@ rules_version = '2';
 //   - status: string (required, scheduled|completed|rained_out)
 //   - teamScore: string (required, 0..30 chars)
 //   - notes: string (required, 0..500 chars)
+//   - ballsAssignedTo: string (optional, 0..80 chars; player name/label bringing match balls, captain-only editable)
 //   - formatOverride: map or null (optional override with singlesCount/doublesCount)
 //   - lineup: map (required, <= 12 court keys)
 //   - courtScores: map (optional, <= 12 court keys 1S..6S/1D..6D -> map with <= 8 fields: opponents, s1Us..s3Them, outcome)
@@ -102,6 +103,7 @@ rules_version = '2';
 //   - playerId: string (required, 1..64 chars)
 //   - status: string (required, available|maybe|unavailable|pending)
 //   - note: string (required, 0..200 chars)
+//   - confirmed: bool (optional; player confirmation for lineup/match)
 //   - updatedByUid: string (required, == request.auth.uid)
 //   - updatedAt: timestamp (required)
 // ===============================================================
@@ -348,7 +350,7 @@ service cloud.firestore {
     function isValidMatch(data) {
       let d = data;
       let k = d.keys();
-      return k.hasOnly(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'courtScores', 'updatedAt']) &&
+      return k.hasOnly(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'ballsAssignedTo', 'formatOverride', 'lineup', 'courtScores', 'updatedAt']) &&
         k.hasAll(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'updatedAt']) &&
         isValidString(d.seasonId, 1, 64) &&
         isValidMaxString(d.matchNumber, 30) &&
@@ -362,6 +364,7 @@ service cloud.firestore {
         d.status in ['scheduled', 'completed', 'rained_out'] &&
         isValidMaxString(d.teamScore, 30) &&
         isValidMaxString(d.notes, 500) &&
+        (!('ballsAssignedTo' in d) || isValidMaxString(d.ballsAssignedTo, 80)) &&
         isValidFormatOverride(d.formatOverride) &&
         d.lineup is map && d.lineup.size() <= 12 &&
         (!('courtScores' in d) || isValidCourtScores(d.courtScores)) &&
@@ -376,13 +379,14 @@ service cloud.firestore {
     }
 
     function isValidAvailability(data, availId) {
-      return hasOnlyAllowedFields(['matchId', 'playerId', 'status', 'note', 'updatedByUid', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['matchId', 'playerId', 'status', 'note', 'confirmed', 'updatedByUid', 'updatedAt']) &&
         hasRequiredFields(['matchId', 'playerId', 'status', 'note', 'updatedByUid', 'updatedAt']) &&
         isValidString(data.matchId, 1, 64) &&
         isValidString(data.playerId, 1, 64) &&
         availId == data.matchId + '_' + data.playerId &&
         data.status in ['available', 'maybe', 'unavailable', 'pending'] &&
         isValidString(data.note, 0, 200) &&
+        (!('confirmed' in data) || data.confirmed is bool) &&
         data.updatedByUid == request.auth.uid &&
         data.updatedAt is timestamp;
     }

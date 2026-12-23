@@ -192,8 +192,14 @@
     return null;
   }
 
+  function toTitleCase(str) {
+    return String(str || "")
+      .toLowerCase()
+      .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+  }
+
   /**
-   * Extracts Captain / Co-Captain metadata (name -> email) from TennisLink HTML roster exports.
+   * Extracts Captain / Co-Captain metadata (name -> email/phone) from TennisLink HTML roster/summary exports.
    */
   function extractTennisLinkCaptains(rawText) {
     const map = {};
@@ -217,13 +223,86 @@
           rows.slice(1).forEach((r) => {
             const name = flipLastFirst(r[0] || "").toLowerCase();
             if (!name) return;
+            const phoneCell = r.find((c) => /\d{3}[-.\s)]*\d{3}[-.\s]*\d{4}/.test(c)) || "";
             const emailCell = r.find((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)) || "";
-            map[name] = { isCaptain: true, email: emailCell };
+            map[name] = { isCaptain: true, phone: phoneCell, email: emailCell };
           });
+        } else {
+          // Also inspect TeamSummaryTable rows where headers are "Captain" / "Co-Captain"
+          for (let i = 0; i < rows.length - 1; i++) {
+            const lowered = rows[i].map((c) => c.toLowerCase());
+            const nextRow = rows[i + 1];
+            lowered.forEach((col, idx) => {
+              if ((col === "captain" || col === "co-captain") && nextRow[idx]) {
+                const cell = nextRow[idx];
+                const emailMatch = cell.match(/[^\s@]+@[^\s@]+\.[^\s@]+/);
+                const phoneMatch = cell.match(/\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
+                const cutIdx = Math.min(
+                  phoneMatch ? phoneMatch.index : cell.length,
+                  emailMatch ? emailMatch.index : cell.length
+                );
+                const capName = flipLastFirst(cell.slice(0, cutIdx).trim()).toLowerCase();
+                if (capName && capName.length >= 3) {
+                  const prev = map[capName] || {};
+                  map[capName] = {
+                    isCaptain: true,
+                    phone: prev.phone || (phoneMatch ? phoneMatch[0].trim() : ""),
+                    email: prev.email || (emailMatch ? emailMatch[0].trim() : "")
+                  };
+                }
+              }
+            });
+          }
         }
       });
     } catch (_) {}
     return map;
+  }
+
+  /**
+   * Extracts a "City, ST" fallback from TennisLink Facility / Facility Address tables
+   * (e.g., "7401 STATE HIGHWAY 45 AUSTIN TX 78739" -> "Austin, TX").
+   */
+  function extractTennisLinkFacilityCityState(rawText) {
+    if (!/<table[\s>]|<tr[\s>]/i.test(String(rawText || ""))) return "";
+    const US_STATE_CODES = new Set([
+      "AL","AK","AZ","AR","CA","CO","CT","DE","FL","GA","HI","ID","IL","IN","IA","KS","KY","LA","ME","MD",
+      "MA","MI","MN","MS","MO","MT","NE","NV","NH","NJ","NM","NY","NC","ND","OH","OK","OR","PA","RI","SC",
+      "SD","TN","TX","UT","VT","VA","WA","WV","WI","WY","DC"
+    ]);
+    try {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(String(rawText), "text/html");
+      const tables = Array.from(doc.querySelectorAll("table"));
+      for (const tbl of tables) {
+        const rows = Array.from(tbl.querySelectorAll("tr"))
+          .filter((tr) => tr.closest("table") === tbl)
+          .map((tr) =>
+            Array.from(tr.querySelectorAll("th, td"))
+              .filter((cell) => cell.closest("tr") === tr)
+              .map((cell) => cell.textContent.replace(/\s+/g, " ").trim())
+          )
+          .filter((r) => r.some((c) => c.length > 0));
+        for (let i = 0; i < rows.length - 1; i++) {
+          const lowered = rows[i].map((c) => c.toLowerCase());
+          const addrIdx = lowered.findIndex((c) => c.includes("facility address") || c === "facility");
+          if (addrIdx >= 0 && rows[i + 1] && rows[i + 1][addrIdx]) {
+            const addr = rows[i + 1][addrIdx];
+            // Match "City, ST" or "... CITY ST 12345"
+            const commaHit = addr.match(/([A-Za-z][A-Za-z.\s-]{1,32}),\s*([A-Za-z]{2})\b/);
+            if (commaHit && US_STATE_CODES.has(commaHit[2].toUpperCase())) {
+              return `${toTitleCase(commaHit[1].trim())}, ${commaHit[2].toUpperCase()}`;
+            }
+            const zipHit = addr.match(/(?:^|\b(?:RD|ST|AVE|BLVD|DR|LN|CT|PKWY|HWY|WAY|CIR|PL|TER|HIGHWAY|ROAD|STREET|AVENUE|DRIVE|LOOP)\s+|\d+\s+)([A-Za-z][A-Za-z\s.-]{1,26}?)\s+([A-Za-z]{2})\s+\d{5}\b/i);
+            if (zipHit && US_STATE_CODES.has(zipHit[2].toUpperCase())) {
+              const cityTokens = zipHit[1].trim().split(/\s+/).slice(-2).join(" ");
+              return `${toTitleCase(cityTokens)}, ${zipHit[2].toUpperCase()}`;
+            }
+          }
+        }
+      }
+    } catch (_) {}
+    return "";
   }
 
   function parseCaptainPhoneCell(cellText) {
@@ -485,33 +564,104 @@
       return { players: [], warnings: ["Could not find any player rows in the pasted data."] };
     }
     const captainMap = extractTennisLinkCaptains(trimmed);
+    const defaultCityState = extractTennisLinkFacilityCityState(trimmed);
 
     let headerIdx = -1;
     let colMap = {};
+    let multiNameCols = [];
     for (let i = 0; i < Math.min(4, rows.length); i++) {
       const lowered = rows[i].map((c) => c.toLowerCase());
       if (lowered.some((c) => c.includes("player") || c.includes("name") || c.includes("ntrp") || c.includes("rating"))) {
         headerIdx = i;
+        const nameIndices = [];
         lowered.forEach((col, idx) => {
-          if (col.includes("name") || col === "player") colMap.name = idx;
-          else if (col.includes("ntrp") || col.includes("rating") || col.includes("level")) colMap.rating = idx;
-          else if (col.includes("city") || col.includes("state") || col.includes("location")) colMap.city = idx;
-          else if (col.includes("phone") || col.includes("cell") || col.includes("mobile")) colMap.phone = idx;
-          else if (col.includes("email")) colMap.email = idx;
-          else if (col.includes("court") || col.includes("pref")) colMap.pref = idx;
+          if (col.includes("name") || col === "player") {
+            nameIndices.push(idx);
+            if (colMap.name === undefined) colMap.name = idx;
+          } else if (col.includes("ntrp") || col.includes("rating") || col.includes("level")) {
+            if (colMap.rating === undefined) colMap.rating = idx;
+          } else if (col.includes("city") || col.includes("state") || col.includes("location")) {
+            if (colMap.city === undefined) colMap.city = idx;
+          } else if (col.includes("phone") || col.includes("cell") || col.includes("mobile")) {
+            if (colMap.phone === undefined) colMap.phone = idx;
+          } else if (col.includes("email")) {
+            if (colMap.email === undefined) colMap.email = idx;
+          } else if (col.includes("court") || col.includes("pref")) {
+            if (colMap.pref === undefined) colMap.pref = idx;
+          }
         });
+        if (nameIndices.length > 1) {
+          multiNameCols = nameIndices;
+        }
         break;
       }
     }
 
     const dataRows = headerIdx >= 0 ? rows.slice(headerIdx + 1) : rows;
-    const players = [];
+    const playersByKey = new Map();
     const warnings = [];
+
+    const pushParsedPlayer = (rawName, rating, cityState, phone, email, preferredCourt) => {
+      const cleanName = flipLastFirst(rawName).replace(/\s*\(C\)\s*$/i, "").trim();
+      if (!cleanName || cleanName.length < 2) return;
+      if (/^(player name|player|name|ntrp|total|none)$/i.test(cleanName)) return;
+      const key = cleanName.toLowerCase();
+      const capMeta = captainMap[key];
+      const isCaptain = /\(C\)|\bCaptain\b/i.test(rawName) || Boolean(capMeta && capMeta.isCaptain);
+      const finalPhone = String(phone || "").trim() || (capMeta && capMeta.phone) || "";
+      const finalEmail = String(email || "").trim() || (capMeta && capMeta.email) || "";
+      const finalCity = String(cityState || "").trim() || defaultCityState;
+
+      const existing = playersByKey.get(key);
+      if (existing) {
+        if (!existing.phone && finalPhone) existing.phone = finalPhone;
+        if (!existing.email && finalEmail) existing.email = finalEmail;
+        if (!existing.cityState && finalCity) existing.cityState = finalCity;
+        if (isCaptain) existing.isCaptain = true;
+        return;
+      }
+
+      playersByKey.set(key, {
+        id: global.CourtSideModels.uid("p"),
+        name: cleanName,
+        ntrp: rating ? rating.ntrp : "4.0",
+        ratingType: rating ? rating.ratingType : "C",
+        preferredCourt: /^(singles|doubles|both)$/i.test(preferredCourt)
+          ? preferredCourt[0].toUpperCase() + preferredCourt.slice(1).toLowerCase()
+          : "Both",
+        isCaptain,
+        active: true,
+        cityState: finalCity,
+        phone: finalPhone,
+        email: finalEmail,
+        notes: ""
+      });
+    };
 
     dataRows.forEach((row) => {
       if (!row || row.every((c) => !c)) return;
       const joined = row.join(" ");
       if (/^(total|player roster|captain|co-captain|copyright|page \d)/i.test(joined) && row.length <= 2) return;
+
+      // Handle TennisLink Team Summary multi-column roster grid ("Player Name | NTRP | Player Name | NTRP | Player Name | NTRP")
+      if (multiNameCols.length > 1) {
+        multiNameCols.forEach((startIdx, gIdx) => {
+          const endIdx = gIdx + 1 < multiNameCols.length ? multiNameCols[gIdx + 1] : row.length;
+          const group = row.slice(startIdx, endIdx);
+          const gName = group[0] || "";
+          if (!gName || !/[a-zA-Z]{2,}/.test(gName)) return;
+          let gRating = null;
+          for (let j = 1; j < group.length; j++) {
+            const parsed = parseNtrpToken(group[j], { allowBareInteger: true });
+            if (parsed) {
+              gRating = parsed;
+              break;
+            }
+          }
+          pushParsedPlayer(gName, gRating, "", "", "", "");
+        });
+        return;
+      }
 
       let name = colMap.name !== undefined ? row[colMap.name] : "";
       let rating = colMap.rating !== undefined ? parseNtrpToken(row[colMap.rating], { allowBareInteger: true }) : null;
@@ -535,30 +685,10 @@
         }
       });
 
-      const cleanName = flipLastFirst(name).replace(/\s*\(C\)\s*$/i, "").trim();
-      if (!cleanName || cleanName.length < 2) return;
-      const capMeta = captainMap[cleanName.toLowerCase()];
-      const isCaptain = /\(C\)|\bCaptain\b/i.test(name) || Boolean(capMeta && capMeta.isCaptain);
-      if (!email && capMeta && capMeta.email) {
-        email = capMeta.email;
-      }
-
-      players.push({
-        id: global.CourtSideModels.uid("p"),
-        name: cleanName,
-        ntrp: rating ? rating.ntrp : "4.0",
-        ratingType: rating ? rating.ratingType : "C",
-        preferredCourt: /^(singles|doubles|both)$/i.test(preferredCourt)
-          ? preferredCourt[0].toUpperCase() + preferredCourt.slice(1).toLowerCase()
-          : "Both",
-        isCaptain,
-        active: true,
-        cityState: cityState.trim(),
-        phone: phone.trim(),
-        email: email.trim(),
-        notes: ""
-      });
+      pushParsedPlayer(name, rating, cityState, phone, email, preferredCourt);
     });
+
+    const players = Array.from(playersByKey.values());
 
     if (!players.length) {
       warnings.push("No player rows detected. Paste lines with player names (and optional NTRP ratings like 4.0C).");
