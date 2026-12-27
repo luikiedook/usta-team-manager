@@ -256,6 +256,7 @@
           homeFacility: "",
           activeSeasonId: "",
           tennisLinkUrl: global.CourtSideModels.DEFAULT_USTA_URL,
+          teamNotice: "",
           captainPinHash: null,
           defaultPinHint: ""
         },
@@ -632,6 +633,35 @@
       this.notify();
       if (this.mode === "firebase") {
         await this._fbWritePlayer(this.state.players.find((p) => p.id === player.id));
+      }
+    }
+
+    async updatePlayerPreference(playerId, preferredCourt) {
+      const validPref = ["Both", "Singles", "Doubles"].includes(preferredCourt) ? preferredCourt : "Both";
+      const idx = this.state.players.findIndex((p) => p.id === playerId);
+      if (idx < 0) return;
+      const prevPlayer = { ...this.state.players[idx] };
+      this.state.players[idx] = { ...prevPlayer, preferredCourt: validPref };
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase" && this.fb) {
+        try {
+          if (this._memberSyncPromise) {
+            await this._memberSyncPromise;
+          }
+          const ref = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "players", playerId);
+          await this.fb.fsMod.updateDoc(ref, {
+            preferredCourt: validPref,
+            updatedAt: this.fb.serverTimestamp()
+          });
+        } catch (err) {
+          const curIdx = this.state.players.findIndex((p) => p.id === playerId);
+          if (curIdx >= 0) this.state.players[curIdx] = prevPlayer;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
@@ -1087,6 +1117,7 @@
         homeFacility: String(homeFacility || "").trim().slice(0, 120),
         activeSeasonId: seasonId,
         tennisLinkUrl: validUrl,
+        teamNotice: "",
         ownerUid: curUid,
         captainUids: [curUid],
         defaultPinHint: "",
@@ -1463,6 +1494,7 @@
         homeFacility: String(this.state.team.homeFacility || "").slice(0, 120),
         activeSeasonId: String(this.state.team.activeSeasonId || "").slice(0, 64),
         tennisLinkUrl: String(this.state.team.tennisLinkUrl || "").slice(0, 300),
+        teamNotice: String(this.state.team.teamNotice || "").trim().slice(0, 280),
         ownerUid: this.state.team.ownerUid || uid,
         captainUids: Array.isArray(this.state.team.captainUids) && this.state.team.captainUids.length
           ? this.state.team.captainUids
@@ -1509,6 +1541,7 @@
         teamScore: String(m.teamScore || "").slice(0, 30),
         notes: String(m.notes || "").slice(0, 500),
         ballsAssignedTo: String(m.ballsAssignedTo || "").slice(0, 80),
+        captainChecklist: global.CourtSideModels.normalizeCaptainChecklist(m.captainChecklist),
         formatOverride: m.formatOverride || null,
         lineup: m.lineup || {},
         courtScores: m.courtScores || {},

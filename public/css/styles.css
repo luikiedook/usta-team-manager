@@ -20,11 +20,11 @@
   --bg-canvas: #F3F6FA;
   --bg-card: #FFFFFF;
   --border: #DCE3EC;
-  --border-strong: #C5D1E0;
+  --border-strong: #B4C3D6;
   --ink-900: #0F1D30;
-  --ink-700: #283A50;
-  --ink-500: #43556C;
-  --ink-400: #60748E;
+  --ink-700: #24364C;
+  --ink-500: #384B63;
+  --ink-400: #4F637D;
 
   --radius-sm: 8px;
   --radius-md: 12px;
@@ -832,13 +832,14 @@ button {
 
 .slot-select {
   width: 100%;
+  min-height: 42px;
   padding: 9px 11px;
   border-radius: 9px;
   border: 1px solid var(--border-strong);
   background: #FFFFFF;
   color: var(--ink-900);
   font-weight: 600;
-  font-size: 0.88rem;
+  font-size: 0.94rem;
 }
 
 .slot-select.filled {
@@ -888,6 +889,62 @@ button {
   gap: 10px;
 }
 
+.player-card.is-me {
+  border: 1.5px solid var(--court-blue);
+  background: #F8FBFF;
+  box-shadow: 0 2px 10px rgba(22, 78, 148, 0.09);
+}
+
+.self-pref-box {
+  background: #FFFFFF;
+  border: 1px solid #C8DCF4;
+  border-radius: 10px;
+  padding: 10px 11px;
+  display: grid;
+  gap: 7px;
+}
+
+.self-pref-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  color: var(--navy-900);
+}
+
+.pref-toggle-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.pref-pill-btn {
+  min-height: 40px;
+  padding: 7px 8px;
+  border-radius: 9px;
+  border: 1.5px solid var(--border-strong);
+  background: #F7F9FC;
+  color: var(--ink-700);
+  font-size: 0.86rem;
+  font-weight: 800;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.pref-pill-btn:hover {
+  border-color: var(--court-blue);
+  background: var(--court-sky);
+  color: var(--court-blue);
+}
+
+.pref-pill-btn.active {
+  background: var(--court-blue);
+  border-color: var(--court-blue);
+  color: #FFFFFF;
+  box-shadow: var(--shadow-sm);
+}
+
 .player-card-head {
   display: flex;
   justify-content: space-between;
@@ -921,13 +978,14 @@ button {
 }
 
 .seg-btn {
+  min-height: 38px;
   padding: 8px 14px;
   border: none;
   border-radius: 9px;
   background: transparent;
   color: var(--ink-700);
   font-weight: 700;
-  font-size: 0.85rem;
+  font-size: 0.86rem;
 }
 
 .seg-btn.active {
@@ -946,7 +1004,7 @@ button {
 .recipient-chips {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 7px;
   margin: 10px 0 14px;
 }
 
@@ -954,12 +1012,14 @@ button {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  min-height: 38px;
+  padding: 6px 12px;
   border-radius: 999px;
-  border: 1px solid var(--border-strong);
+  border: 1.5px solid var(--border-strong);
   background: #FFFFFF;
-  font-size: 0.8rem;
-  font-weight: 600;
+  color: var(--ink-900);
+  font-size: 0.84rem;
+  font-weight: 700;
 }
 
 .recipient-chip.selected {
@@ -986,19 +1046,20 @@ button {
 }
 
 .form-field label {
-  font-size: 0.8rem;
+  font-size: 0.82rem;
   font-weight: 700;
   color: var(--ink-700);
 }
 
 .input, .textarea, .select {
   width: 100%;
+  min-height: 42px;
   padding: 9px 12px;
   border-radius: 10px;
-  border: 1px solid var(--border-strong);
+  border: 1.5px solid var(--border-strong);
   background: #FFFFFF;
   color: var(--ink-900);
-  font-size: 0.9rem;
+  font-size: 1rem;
 }
 
 .textarea {
@@ -1157,6 +1218,7 @@ button {
   min-height: 54px;
   padding: 6px 4px;
   border: none;
+  border-radius: 10px;
   background: transparent;
   color: var(--ink-500);
   font-size: 0.78rem;
@@ -1170,6 +1232,8 @@ button {
 
 .mobile-tab.active {
   color: var(--court-blue);
+  background: var(--court-sky);
+  font-weight: 800;
 }
 
 .court-card.is-defaulted {
@@ -2448,9 +2512,282 @@ button {
   background: #E2EEFC;
 }
 
+/* Pinned Team Notice Banner */
+.team-notice-banner {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 13px 16px;
+  margin-bottom: 16px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid #EBC67A;
+  border-left: 5px solid #C87A00;
+  background: #FFF9EB;
+  color: #5C3600;
+  box-shadow: var(--shadow-sm);
+}
+
+.team-notice-body {
+  flex: 1;
+  min-width: 200px;
+  font-size: 0.94rem;
+  line-height: 1.45;
+}
+
+.team-notice-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: #8A5300;
+  margin-bottom: 3px;
+}
+
+/* Unanswered Matches Nudge Banner */
+.unanswered-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 15px;
+  margin-bottom: 14px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid #B5D2F4;
+  background: #EFF6FF;
+  color: var(--navy-900);
+}
+
+.unanswered-banner-sub {
+  font-size: 0.78rem;
+  color: var(--ink-500);
+  margin-top: 2px;
+}
+
+/* Interactive 3-Step New Team Setup Checklist */
+.setup-checklist-card {
+  background: linear-gradient(180deg, #F2FBF6 0%, #E7F7EF 100%);
+  border: 1.5px solid #9AD8B7;
+  border-radius: var(--radius-lg);
+  padding: 16px 18px;
+  margin-bottom: 18px;
+  color: #0D4B2D;
+}
+
+.setup-checklist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.setup-steps-list {
+  display: grid;
+  gap: 9px;
+}
+
+.setup-step-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 11px;
+  background: #FFFFFF;
+  border: 1px solid #C6E8D6;
+}
+
+.setup-step-row.is-done {
+  background: rgba(255, 255, 255, 0.7);
+  border-color: #B4E2CA;
+}
+
+.setup-step-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 190px;
+  flex: 1;
+}
+
+.setup-step-check {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 800;
+  font-size: 0.84rem;
+  flex-shrink: 0;
+  background: #E9EFF7;
+  color: var(--ink-700);
+}
+
+.setup-step-row.is-done .setup-step-check {
+  background: var(--green);
+  color: #FFFFFF;
+}
+
+.setup-step-title {
+  font-weight: 800;
+  font-size: 0.9rem;
+  color: var(--navy-900);
+}
+
+.setup-step-row.is-done .setup-step-title {
+  text-decoration: line-through;
+  color: var(--ink-500);
+}
+
+/* Captain Pre-Match Progress Pills */
+.captain-progress-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: #F4F8FD;
+  border: 1px solid #C8DCF4;
+}
+
+.captain-progress-label {
+  font-size: 0.76rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--court-blue);
+  margin-right: 4px;
+}
+
+.progress-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  border: 1.5px solid var(--border-strong);
+  background: #FFFFFF;
+  color: var(--ink-700);
+  font-size: 0.8rem;
+  font-weight: 700;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+
+.progress-pill-btn:hover {
+  border-color: var(--court-blue);
+}
+
+.progress-pill-btn.is-done {
+  background: var(--green-bg);
+  border-color: #77CBA0;
+  color: #0E5D38;
+}
+
+/* Scorecard Sticky Bottom Save Bar & Inputs */
+.score-opp-input {
+  padding: 7px 10px;
+  min-height: 38px;
+  font-size: 0.9rem;
+}
+
+.score-outcome-select {
+  padding: 7px 10px;
+  min-height: 38px;
+  font-size: 0.9rem;
+}
+
+.scorecard-save-bar {
+  position: sticky;
+  bottom: 10px;
+  z-index: 25;
+  margin-top: 14px;
+  padding: 11px 14px;
+  border-radius: var(--radius-md);
+  background: #FFFFFF;
+  border: 1.5px solid #B7D1F1;
+  box-shadow: 0 8px 24px rgba(11, 31, 58, 0.14);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.score-dirty-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 800;
+  background: var(--green-bg);
+  color: var(--green);
+}
+
+.score-dirty-pill.is-dirty {
+  background: var(--amber-bg);
+  color: #8A5300;
+  border: 1px solid #EBC67A;
+}
+
+/* Opposing Captain Inline Contact Row */
+.opp-contact-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.btn-call-opp {
+  white-space: nowrap;
+  min-height: 42px;
+}
+
 @media (max-width: 720px) {
   .landing-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .input,
+  .textarea,
+  .select,
+  .slot-select,
+  .score-opp-input,
+  .score-outcome-select {
+    font-size: 16px;
+  }
+  .seg-btn {
+    min-height: 42px;
+    padding: 9px 13px;
+  }
+  .recipient-chip {
+    min-height: 42px;
+    padding: 7px 13px;
+    font-size: 0.86rem;
+  }
+  .progress-pill-btn {
+    min-height: 40px;
+    font-size: 0.82rem;
+  }
+  .pref-pill-btn {
+    min-height: 44px;
+  }
+  .scorecard-save-bar {
+    bottom: calc(66px + env(safe-area-inset-bottom));
+  }
+  .opp-contact-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .opp-contact-row #oppCapNameInline {
+    grid-column: 1 / -1;
   }
 }
 

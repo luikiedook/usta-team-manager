@@ -12,9 +12,14 @@
   function loadUserPrefs() {
     try {
       const raw = localStorage.getItem(PREFS_KEY);
-      return raw ? JSON.parse(raw) : { largeText: false };
+      const parsed = raw ? JSON.parse(raw) : {};
+      return {
+        largeText: Boolean(parsed.largeText),
+        sharedTeams: parsed.sharedTeams && typeof parsed.sharedTeams === "object" ? parsed.sharedTeams : {},
+        dismissedSetupTeams: parsed.dismissedSetupTeams && typeof parsed.dismissedSetupTeams === "object" ? parsed.dismissedSetupTeams : {}
+      };
     } catch (_) {
-      return { largeText: false };
+      return { largeText: false, sharedTeams: {}, dismissedSetupTeams: {} };
     }
   }
 
@@ -31,6 +36,8 @@
     largeText: Boolean(savedPrefs.largeText),
     justCreatedTeam: false,
     dismissedDemoTour: false,
+    scorecardDirty: false,
+    savedPlayerPrefId: "",
     activeTab: "schedule",
     selectedMatchId: "",
     scoreMatchId: "",
@@ -129,6 +136,50 @@
     ui.session = store.getSession(store.activeTeamId);
   }
 
+  function scrollToTop() {
+    try {
+      if (typeof global.scrollTo === "function") {
+        global.scrollTo({ top: 0, behavior: "instant" });
+      }
+    } catch (_) {
+      try {
+        global.scrollTo(0, 0);
+      } catch (__) {}
+    }
+  }
+
+  function getActiveTeamPrefKey() {
+    return (store.state && store.state.team && store.state.team.id) || store.activeTeamId || "";
+  }
+
+  function isTeamLinkShared() {
+    const key = getActiveTeamPrefKey();
+    return Boolean(key && savedPrefs.sharedTeams && savedPrefs.sharedTeams[key]);
+  }
+
+  function markTeamLinkShared() {
+    const key = getActiveTeamPrefKey();
+    if (!key || key === "demo-team") return;
+    if (!savedPrefs.sharedTeams) savedPrefs.sharedTeams = {};
+    if (!savedPrefs.sharedTeams[key]) {
+      savedPrefs.sharedTeams[key] = true;
+      saveUserPrefs(savedPrefs);
+    }
+  }
+
+  function isSetupChecklistDismissed() {
+    const key = getActiveTeamPrefKey();
+    return Boolean(key && savedPrefs.dismissedSetupTeams && savedPrefs.dismissedSetupTeams[key]);
+  }
+
+  function dismissSetupChecklist() {
+    const key = getActiveTeamPrefKey();
+    if (!key) return;
+    if (!savedPrefs.dismissedSetupTeams) savedPrefs.dismissedSetupTeams = {};
+    savedPrefs.dismissedSetupTeams[key] = true;
+    saveUserPrefs(savedPrefs);
+  }
+
   function resetTeamUiState() {
     Object.values(ui.savedMatchIds).forEach((t) => clearTimeout(t));
     ui.savedMatchIds = {};
@@ -138,6 +189,8 @@
     ui.availViewMode = "auto";
     ui.scheduleFilter = "upcoming";
     ui.skippedWelcome = false;
+    ui.scorecardDirty = false;
+    ui.savedPlayerPrefId = "";
     ui.weatherRequestedKeys.clear();
     ui.rosterSearch = "";
     ui.rosterFilter = "all";
@@ -1219,6 +1272,24 @@
     // Unified Schedule & Availability Body ("My Schedule" cards OR "Team Grid" matrix)
     const gridMatches = upcomingMatches.length ? upcomingMatches : matches;
     const recordsById = getSeasonRecordsById(matches, season);
+    const unansweredUpcoming = mePlayer
+      ? upcomingMatches.filter((m) => {
+          const av = store.state.availability[`${m.id}_${mePlayer.id}`];
+          return !av || !av.status || av.status === "pending";
+        })
+      : [];
+    const showUnansweredBanner =
+      Boolean(mePlayer && unansweredUpcoming.length > 0) &&
+      (availMode === "grid" || ui.scheduleFilter !== "past");
+    const unansweredBannerHtml = showUnansweredBanner
+      ? `<div class="unanswered-banner">
+          <div>
+            <div style="font-weight:800;font-size:0.92rem">📅 You still need to reply to <strong>${unansweredUpcoming.length}</strong> upcoming match${unansweredUpcoming.length === 1 ? "" : "es"}.</div>
+            <div class="unanswered-banner-sub">Only updates unanswered matches — keeps any Maybe or No replies.</div>
+          </div>
+          <button type="button" class="btn btn-sm btn-primary" id="btnMarkRemainingYes">✓ Mark Remaining Yes (${unansweredUpcoming.length})</button>
+        </div>`
+      : "";
     let bodyHtml = "";
 
     if (availMode === "grid") {
@@ -1494,8 +1565,10 @@
       nonRespondersCount > 0
         ? `💬 Text ${nonRespondersCount} Who Haven't Replied`
         : "💬 Remind Team";
+    const hasNotice = Boolean(store.state.team && store.state.team.teamNotice && store.state.team.teamNotice.trim());
 
     return `
+      ${renderTeamNoticeBanner()}
       ${heroHtml}
 
       <section class="card" style="margin-top:18px">
@@ -1516,10 +1589,12 @@
               <button type="button" class="seg-btn ${availMode === "my" ? "active" : ""}" data-avail-mode="my">My Schedule</button>
               <button type="button" class="seg-btn ${availMode === "grid" ? "active" : ""}" data-avail-mode="grid">Team Grid</button>
             </div>
+            ${isCap ? `<button type="button" class="btn btn-sm" id="btnOpenTeamNotice">📌 ${hasNotice ? "Edit Notice" : "Post Notice"}</button>` : ""}
             ${isCap ? `<button type="button" class="btn btn-sm btn-volt" id="btnSendAvailReminder">${nudgeLabel}</button>` : ""}
             ${isCap ? `<button type="button" class="btn btn-primary btn-sm" id="btnAddMatch">+ Add Match</button>` : ""}
           </div>
         </div>
+        ${unansweredBannerHtml}
         ${bodyHtml}
       </section>
     `;
@@ -1652,8 +1727,7 @@
                 </div>
                 <input
                   type="text"
-                  class="input"
-                  style="padding:6px 9px;font-size:0.82rem"
+                  class="input score-opp-input"
                   data-score-field="opponents"
                   placeholder="Opponent player${slot.size === 2 ? "s" : ""} (optional)"
                   value="${esc(sc.opponents || "")}"
@@ -1688,7 +1762,7 @@
               </div>
 
               <div>
-                <select class="select" style="padding:7px 9px;font-size:0.82rem" data-score-field="outcome" aria-label="${esc(slot.label)} Result">
+                <select class="select score-outcome-select" data-score-field="outcome" aria-label="${esc(slot.label)} Result">
                   <option value="auto" ${curOutcome === "auto" ? "selected" : ""}>Auto (sets)</option>
                   <option value="win" ${curOutcome === "win" ? "selected" : ""}>Win</option>
                   <option value="loss" ${curOutcome === "loss" ? "selected" : ""}>Loss</option>
@@ -1710,21 +1784,32 @@
       subBodyHtml = `
         <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:14px">
           <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
-            <label for="scoreMatchStatus" style="font-size:0.82rem;font-weight:700;color:var(--ink-700)">Status:</label>
-            <select id="scoreMatchStatus" class="select" style="width:auto;padding:6px 10px;font-size:0.84rem">
+            <label for="scoreMatchStatus" style="font-size:0.84rem;font-weight:700;color:var(--ink-700)">Status:</label>
+            <select id="scoreMatchStatus" class="select" style="width:auto;min-height:38px;padding:6px 10px">
               <option value="scheduled" ${match.status === "scheduled" ? "selected" : ""}>Scheduled</option>
               <option value="completed" ${match.status === "completed" ? "selected" : ""}>Completed</option>
               <option value="rained_out" ${match.status === "rained_out" ? "selected" : ""}>Rained Out</option>
             </select>
-            <span style="font-size:0.78rem;color:var(--ink-500)">Anyone on the team can enter scores (e.g. 6-4, 3-6, 10-7 for a 3rd-set TB).</span>
+            <span style="font-size:0.8rem;color:var(--ink-500)">Anyone on the team can enter scores (cursor auto-advances between Set 1 &amp; 2 boxes).</span>
           </div>
           <div class="btn-row">
             <button type="button" class="btn btn-sm" id="btnCopyScorecard">📋 Copy Scorecard</button>
-            <button type="button" class="btn btn-sm" id="btnClearScorecard">Clear</button>
+            ${isCap ? `<button type="button" class="btn btn-sm btn-danger" id="btnClearScorecard">Clear All</button>` : ""}
             <button type="button" class="btn btn-volt btn-sm" id="btnSaveScorecard">✓ Save Scorecard</button>
           </div>
         </div>
         <div id="scorecardCourtsContainer">${courtRowsHtml}</div>
+        <div class="scorecard-save-bar">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span id="scorecardDirtyBadge" class="score-dirty-pill ${ui.scorecardDirty ? "is-dirty" : ""}">
+              ${ui.scorecardDirty ? "● Unsaved score changes" : "✓ All changes saved"}
+            </span>
+            <span id="liveTeamScoreBadgeBottom" class="badge ${matchBadgeCls}" style="font-size:0.82rem">
+              ${esc(matchEval.teamScore || (match.status === "rained_out" ? "Rained Out" : "Scheduled"))}
+            </span>
+          </div>
+          <button type="button" class="btn btn-volt" id="btnSaveScorecardBottom">✓ Save Scorecard</button>
+        </div>
       `;
     } else {
       // Lineup sub-tab
@@ -1960,35 +2045,29 @@
     }
 
     const matchMapsUrl = M.buildMapsUrl(match.location, match.address);
-
-    const shareUrl = getShareUrl();
-    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
-    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
-    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
-
-    const justCreatedBannerHtml = ui.justCreatedTeam
-      ? `<div class="just-created-banner">
-          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
-          <div style="font-size:0.88rem;line-height:1.45">
-            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
-            3) Share your link with teammates!
-          </div>
-          <div class="share-url-box" style="margin-top:10px">
-            <code>${esc(shareUrl)}</code>
-            <div class="btn-row">
-              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
-              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
-            </div>
-          </div>
-          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
-            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
-          </div>
+    const checklist = M.normalizeCaptainChecklist(match.captainChecklist);
+    const checkItems = [
+      { key: "oppConfirmed",     label: "Opp Captain Confirmed" },
+      { key: "lineupSent",       label: "Lineup Sent" },
+      { key: "lineupsExchanged", label: "Lineups Exchanged" },
+      { key: "scoresPosted",     label: "Scores Posted" }
+    ];
+    const checkDoneCount = checkItems.filter((item) => checklist[item.key]).length;
+    const captainChecklistHtml = isCap
+      ? `<div class="captain-progress-bar" aria-label="Captain pre-match progress">
+          <span class="captain-progress-label">Captain Checklist (${checkDoneCount}/4)</span>
+          ${checkItems
+            .map(
+              (item) => `<button type="button" class="progress-pill-btn ${checklist[item.key] ? "is-done" : ""}" data-cap-check="${esc(item.key)}" aria-pressed="${checklist[item.key] ? "true" : "false"}">
+                <span>${checklist[item.key] ? "✓" : "○"}</span>
+                <span>${esc(item.label)}</span>
+              </button>`
+            )
+            .join("")}
         </div>`
       : "";
 
     return `
-      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -2035,6 +2114,8 @@
               : ""
           }
         </div>
+
+        ${captainChecklistHtml}
 
         ${match.notes ? `<div class="callout" style="margin-bottom:14px">📝 <strong>Match Notes:</strong> ${esc(match.notes)}</div>` : ""}
 
@@ -2218,6 +2299,7 @@
     const matches = getSeasonMatches();
     const recordsById = getSeasonRecordsById(matches, season);
     const isCap = ui.session.isCaptainUnlocked;
+    const meId = ui.session.currentPlayerId;
     const q = ui.rosterSearch.trim().toLowerCase();
 
     const filtered = store.state.players
@@ -2228,26 +2310,51 @@
         if (ui.rosterFilter === "captains") return p.isCaptain;
         return true;
       })
-      .sort((a, b) => (b.isCaptain ? 1 : 0) - (a.isCaptain ? 1 : 0) || a.name.localeCompare(b.name));
+      .sort((a, b) => {
+        // Pin your own card first when browsing full roster so self-editing preference is effortless
+        if (!q && ui.rosterFilter === "all" && meId) {
+          if (a.id === meId) return -1;
+          if (b.id === meId) return 1;
+        }
+        return (b.isCaptain ? 1 : 0) - (a.isCaptain ? 1 : 0) || a.name.localeCompare(b.name);
+      });
 
     const cardsHtml = filtered
       .map((p) => {
+        const isMe = Boolean(meId && p.id === meId);
         const stats = M.getPlayerSeasonStats(p.id, matches, store.state.availability, season);
         const smsHref = isCap && p.phone ? MSG.buildSmsUri([p.phone], `Hey ${p.name.split(" ")[0]}! `) : "";
+        const curPref = ["Singles", "Doubles", "Both"].includes(p.preferredCourt) ? p.preferredCourt : "Both";
+        const selfPrefHtml = isMe
+          ? `<div class="self-pref-box">
+              <div class="self-pref-head">
+                <span>Your Court Preference</span>
+                ${ui.savedPlayerPrefId === p.id ? `<span class="saved-pill">Saved ✓</span>` : ""}
+              </div>
+              <div class="pref-toggle-row" role="group" aria-label="Choose your preferred court">
+                <button type="button" class="pref-pill-btn ${curPref === "Singles" ? "active" : ""}" data-self-pref="${esc(p.id)}|Singles">Singles</button>
+                <button type="button" class="pref-pill-btn ${curPref === "Doubles" ? "active" : ""}" data-self-pref="${esc(p.id)}|Doubles">Doubles</button>
+                <button type="button" class="pref-pill-btn ${curPref === "Both" ? "active" : ""}" data-self-pref="${esc(p.id)}|Both">Both</button>
+              </div>
+            </div>`
+          : "";
         return `
-          <div class="player-card">
+          <div class="player-card ${isMe ? "is-me" : ""}">
             <div class="player-card-head">
               <div>
                 <div class="player-name">
                   ${esc(p.name)}
+                  ${isMe ? `<span class="badge badge-ntrp" style="margin-left:5px">You</span>` : ""}
                   ${p.isCaptain ? `<span class="badge badge-captain" style="margin-left:5px">Captain</span>` : ""}
                 </div>
                 <div style="font-size:0.8rem;color:var(--ink-500);margin-top:2px">
-                  Prefers: <strong>${esc(p.preferredCourt || "Both")}</strong>${p.cityState ? ` • ${esc(p.cityState)}` : ""}
+                  Prefers: <strong>${esc(curPref)}</strong>${p.cityState ? ` • ${esc(p.cityState)}` : ""}
                 </div>
               </div>
               ${formatRecordBadgeHtml(recordsById[p.id])}
             </div>
+
+            ${selfPrefHtml}
 
             ${
               isCap
@@ -2283,13 +2390,24 @@
       })
       .join("");
 
+    const pickMePromptHtml =
+      !meId && store.state.players.length > 0
+        ? `<div class="unanswered-banner">
+            <div>
+              <div style="font-weight:800;font-size:0.9rem">Want to set your Singles / Doubles preference?</div>
+              <div class="unanswered-banner-sub">Pick your name so you can update your preference right on your card.</div>
+            </div>
+            <button type="button" class="btn btn-sm btn-primary" id="btnRosterPickName">Pick Your Name</button>
+          </div>`
+        : "";
+
     return `
       <section class="card">
         <div class="section-head">
           <div>
             <h2 class="section-title">Team Roster (${store.state.players.length})</h2>
             <p class="section-sub">
-              ${isCap ? "Captain Mode active — phone numbers & editing enabled." : "Unlock Captain Mode to view phone numbers, send texts, or edit players."}
+              ${isCap ? "Captain Mode active — phone numbers & editing enabled. Tap your card to set your Singles / Doubles preference." : "Tap your card to set whether you prefer Singles, Doubles, or Both. Phone numbers stay private to captains."}
             </p>
           </div>
           <div class="btn-row">
@@ -2300,6 +2418,8 @@
             }
           </div>
         </div>
+
+        ${pickMePromptHtml}
 
         <div class="btn-row" style="margin-bottom:14px;justify-content:space-between">
           <input id="rosterSearchInput" class="input" style="max-width:300px" type="search" placeholder="Search player name..." value="${esc(ui.rosterSearch)}" />
@@ -2423,13 +2543,17 @@
                   </select>
                 </div>`
               : ui.msgAudience === "opposing" && match
-              ? `<div class="form-field">
+              ? (() => {
+                  const oppPhoneNorm = M.normalizePhone(match.opposingCaptainPhone);
+                  return `<div class="form-field">
                   <label>Opposing Captain Contact (${esc(match.opponent)})</label>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">
+                  <div class="opp-contact-row">
                     <input id="oppCapNameInline" class="input" placeholder="Captain Name" value="${esc(match.opposingCaptainName || "")}" />
-                    <input id="oppCapPhoneInline" class="input" placeholder="(555) 000-0000" value="${esc(match.opposingCaptainPhone || "")}" />
+                    <input id="oppCapPhoneInline" class="input" type="tel" placeholder="(555) 000-0000" value="${esc(match.opposingCaptainPhone || "")}" />
+                    <a id="btnCallOppCap" class="btn btn-sm btn-call-opp" href="${oppPhoneNorm ? `tel:${esc(oppPhoneNorm)}` : "#"}" ${oppPhoneNorm ? "" : "hidden"} title="Call opposing captain">📞 Call</a>
                   </div>
-                </div>`
+                </div>`;
+                })()
               : `<div class="form-field">
                   <label>Selected Recipients</label>
                   <div class="callout" style="padding:9px 12px">${activeRecipients.length} recipient${activeRecipients.length === 1 ? "" : "s"} (${phones.length} with phone numbers)</div>
@@ -2523,6 +2647,7 @@
         <div class="btn-row" style="margin-top:14px;justify-content:space-between">
           <div class="btn-row">
             <button type="button" class="btn btn-volt" id="btnCopyMessage">📋 Copy Message</button>
+            <button type="button" class="btn" id="btnShareMessage" title="Share to WhatsApp, GroupMe, iMessage, or any app">📤 Share</button>
             <button type="button" class="btn" id="btnCopyPhones">📱 Copy Phone Numbers (${phones.length})</button>
             <a id="btnOpenSms" class="btn btn-primary" href="${esc(smsHref)}">💬 Open in Messages App</a>
           </div>
@@ -2642,29 +2767,7 @@
     const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
     const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
 
-    const justCreatedBannerHtml = ui.justCreatedTeam
-      ? `<div class="just-created-banner">
-          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
-          <div style="font-size:0.88rem;line-height:1.45">
-            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
-            3) Share your link with teammates!
-          </div>
-          <div class="share-url-box" style="margin-top:10px">
-            <code>${esc(shareUrl)}</code>
-            <div class="btn-row">
-              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
-              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
-            </div>
-          </div>
-          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
-            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
-          </div>
-        </div>`
-      : "";
-
     return `
-      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -2762,6 +2865,10 @@
             <div class="form-field full">
               <label for="cfgTlUrl">USTA TennisLink Page URL</label>
               <input id="cfgTlUrl" class="input" type="url" value="${esc(getUstaPageUrl())}" placeholder="https://tennislink.usta.com/..." ${isCap ? "" : "disabled"} />
+            </div>
+            <div class="form-field full">
+              <label for="cfgTeamNotice">Pinned Team Notice on Schedule (optional, max 280 chars)</label>
+              <textarea id="cfgTeamNotice" class="textarea" rows="2" maxlength="280" placeholder="e.g., Gate code 4821 — Doubles starts at 6:00 PM, Singles at 7:30 PM" ${isCap ? "" : "disabled"}>${esc(store.state.team.teamNotice || "")}</textarea>
             </div>
             ${
               isCap
@@ -3340,6 +3447,158 @@
     `;
   }
 
+  function renderTeamNoticeBanner() {
+    const notice = store.state && store.state.team && String(store.state.team.teamNotice || "").trim();
+    if (!notice) return "";
+    const isCap = ui.session.isCaptainUnlocked;
+    return `
+      <section class="team-notice-banner" aria-label="Pinned team notice">
+        <div class="team-notice-body">
+          <div class="team-notice-label">📌 Pinned Team Notice</div>
+          <div>${esc(notice).replace(/\n/g, "<br/>")}</div>
+        </div>
+        ${isCap ? `<button type="button" class="btn btn-sm" data-edit-team-notice>✏️ Edit</button>` : ""}
+      </section>
+    `;
+  }
+
+  function openTeamNoticeDialog() {
+    if (!ui.session.isCaptainUnlocked) {
+      promptCaptainPin(() => openTeamNoticeDialog());
+      return;
+    }
+    const cur = (store.state && store.state.team && store.state.team.teamNotice) || "";
+    openDialog(
+      "Pinned Team Notice",
+      `<p class="section-sub" style="margin:0 0 12px">Shown right at the top of Schedule for everyone on the team (great for gate codes, rain delays, or staggered court times).</p>
+       <form id="teamNoticeForm" class="form-grid">
+         <div class="form-field full">
+           <label for="dlgTeamNoticeInput">Notice Message (leave blank to clear)</label>
+           <textarea id="dlgTeamNoticeInput" class="textarea" rows="3" maxlength="280" placeholder="e.g., Gate code 4821 — Doubles warms up at 6:00 PM, Singles starts at 7:15 PM.">${esc(cur)}</textarea>
+         </div>
+         <div class="form-field full btn-row" style="justify-content:space-between">
+           <div>${cur ? `<button type="button" class="btn btn-sm btn-danger" id="btnClearTeamNotice">Clear Notice</button>` : ""}</div>
+           <div class="btn-row">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="submit" class="btn btn-primary">Save Notice</button>
+           </div>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const clrBtn = body.querySelector("#btnClearTeamNotice");
+        if (clrBtn) {
+          clrBtn.addEventListener("click", async () => {
+            const ok = await runSave(() => store.updateTeam({ teamNotice: "" }), "Could not clear notice");
+            if (!ok) return;
+            closeDialog();
+            showToast("Pinned notice cleared");
+          });
+        }
+        body.querySelector("#teamNoticeForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const val = body.querySelector("#dlgTeamNoticeInput").value.trim().slice(0, 280);
+          const ok = await runSave(() => store.updateTeam({ teamNotice: val }), "Could not save notice");
+          if (!ok) return;
+          closeDialog();
+          showToast(val ? "Pinned team notice updated!" : "Pinned notice cleared");
+        });
+      }
+    );
+  }
+
+  function renderNewTeamChecklist() {
+    if (!ui.session.isCaptainUnlocked || !store.state) return "";
+    if (store.activeTeamId === "demo-team") return "";
+    if (isSetupChecklistDismissed()) return "";
+
+    const hasRoster = store.state.players.length > 0;
+    const hasSchedule = store.state.matches.length > 0;
+    const hasShared = isTeamLinkShared();
+    const allDone = hasRoster && hasSchedule && hasShared;
+
+    // Show while setting up a new or empty team, or right after creation
+    if (!ui.justCreatedTeam && hasRoster && hasSchedule) return "";
+
+    const doneCount = (hasRoster ? 1 : 0) + (hasSchedule ? 1 : 0) + (hasShared ? 1 : 0);
+    const shareUrl = getShareUrl();
+    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
+    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
+
+    return `
+      <section class="setup-checklist-card" aria-label="New team setup checklist">
+        <div class="setup-checklist-head">
+          <div>
+            <div style="font-weight:800;font-size:1rem">
+              ${allDone ? "🎉 All set! Your team is ready for match day." : `🚀 Quick Team Setup (${doneCount}/3 complete)`}
+            </div>
+            <div style="font-size:0.84rem;opacity:0.9;margin-top:2px">
+              ${allDone ? "You can hide this checklist whenever you're ready." : "Finish these 3 quick steps and your whole team can start marking availability."}
+            </div>
+          </div>
+          <button type="button" class="icon-btn" id="btnDismissSetupChecklist" title="Hide checklist" aria-label="Hide checklist">✕</button>
+        </div>
+
+        <div class="setup-steps-list">
+          <div class="setup-step-row ${hasRoster ? "is-done" : ""}">
+            <div class="setup-step-left">
+              <span class="setup-step-check">${hasRoster ? "✓" : "1"}</span>
+              <div>
+                <div class="setup-step-title">Add or import your roster${hasRoster ? ` (${store.state.players.length} players)` : ""}</div>
+                <div style="font-size:0.78rem;color:var(--ink-500)">Upload your TennisLink Player Roster Excel file or add players manually.</div>
+              </div>
+            </div>
+            ${
+              !hasRoster
+                ? `<div class="btn-row">
+                    <button type="button" class="btn btn-sm btn-primary" data-goto-sync="roster">Import Roster</button>
+                    <button type="button" class="btn btn-sm" id="btnChecklistAddPlayer">+ Add Player</button>
+                  </div>`
+                : `<span class="badge badge-win">Done</span>`
+            }
+          </div>
+
+          <div class="setup-step-row ${hasSchedule ? "is-done" : ""}">
+            <div class="setup-step-left">
+              <span class="setup-step-check">${hasSchedule ? "✓" : "2"}</span>
+              <div>
+                <div class="setup-step-title">Add or import your schedule${hasSchedule ? ` (${store.state.matches.length} matches)` : ""}</div>
+                <div style="font-size:0.78rem;color:var(--ink-500)">Upload your TennisLink Match Schedule / Team Summary or add matches.</div>
+              </div>
+            </div>
+            ${
+              !hasSchedule
+                ? `<div class="btn-row">
+                    <button type="button" class="btn btn-sm btn-primary" data-goto-sync="schedule">Import Schedule</button>
+                    <button type="button" class="btn btn-sm" id="btnChecklistAddMatch">+ Add Match</button>
+                  </div>`
+                : `<span class="badge badge-win">Done</span>`
+            }
+          </div>
+
+          <div class="setup-step-row ${hasShared ? "is-done" : ""}">
+            <div class="setup-step-left">
+              <span class="setup-step-check">${hasShared ? "✓" : "3"}</span>
+              <div>
+                <div class="setup-step-title">Save &amp; share your private team link</div>
+                <div style="font-size:0.78rem;color:var(--ink-500)">Save your Captain PIN privately, then text this link to your teammates.</div>
+              </div>
+            </div>
+            <div class="btn-row">
+              <button type="button" class="btn btn-volt btn-sm" id="btnChecklistCopyLink">🔗 Copy Link</button>
+              <button type="button" class="btn btn-sm" id="btnChecklistShareLink">📤 Share</button>
+              <a class="btn btn-sm btn-primary" id="btnChecklistTextSelf" href="${esc(selfSmsHref)}">📱 Text Myself</a>
+            </div>
+          </div>
+        </div>
+
+        <div class="share-url-box" style="margin-top:10px">
+          <code>${esc(shareUrl)}</code>
+        </div>
+      </section>
+    `;
+  }
+
   function renderDemoTourBanner() {
     if (store.activeTeamId !== "demo-team" || ui.dismissedDemoTour) return "";
     return `
@@ -3394,7 +3653,7 @@
     else if (ui.activeTab === "roster") viewHtml = renderRosterView();
     else if (ui.activeTab === "messaging") viewHtml = renderMessagingView();
     else if (ui.activeTab === "sync") viewHtml = renderSyncView();
-    main.innerHTML = renderDemoTourBanner() + viewHtml;
+    main.innerHTML = renderDemoTourBanner() + renderNewTeamChecklist() + viewHtml;
     bindMainEvents(main);
   }
 
@@ -3423,8 +3682,100 @@
         ui.activeTab = "messaging";
         refreshMsgDraft();
         renderAll();
+        scrollToTop();
       });
     });
+
+    // Interactive 3-step New Team Setup Checklist events
+    const dismissSetupBtn = root.querySelector("#btnDismissSetupChecklist");
+    if (dismissSetupBtn) {
+      dismissSetupBtn.addEventListener("click", () => {
+        dismissSetupChecklist();
+        ui.justCreatedTeam = false;
+        renderMain();
+      });
+    }
+    const chkAddPlayer = root.querySelector("#btnChecklistAddPlayer");
+    if (chkAddPlayer) chkAddPlayer.addEventListener("click", () => openPlayerModal(null));
+    const chkAddMatch = root.querySelector("#btnChecklistAddMatch");
+    if (chkAddMatch) chkAddMatch.addEventListener("click", () => openMatchModal(null));
+    const chkCopyLink = root.querySelector("#btnChecklistCopyLink");
+    if (chkCopyLink) {
+      chkCopyLink.addEventListener("click", async () => {
+        await MSG.copyToClipboard(getShareUrl());
+        markTeamLinkShared();
+        showToast("Shareable team link copied!");
+        renderMain();
+      });
+    }
+    const chkShareLink = root.querySelector("#btnChecklistShareLink");
+    if (chkShareLink) {
+      chkShareLink.addEventListener("click", async () => {
+        const url = getShareUrl();
+        const title = store.state.team.name || "CourtSide Team";
+        const text = `Join ${title} on CourtSide to see our schedule and mark availability: ${url}`;
+        if (global.navigator && typeof global.navigator.share === "function") {
+          try {
+            await global.navigator.share({ title, text, url });
+            markTeamLinkShared();
+            renderMain();
+            return;
+          } catch (err) {
+            if (err && err.name === "AbortError") return;
+          }
+        }
+        await MSG.copyToClipboard(url);
+        markTeamLinkShared();
+        showToast("Team link copied — paste it into WhatsApp, GroupMe, or Texts!");
+        renderMain();
+      });
+    }
+    const chkTextSelf = root.querySelector("#btnChecklistTextSelf");
+    if (chkTextSelf) {
+      chkTextSelf.addEventListener("click", () => {
+        markTeamLinkShared();
+        setTimeout(() => renderMain(), 250);
+      });
+    }
+
+    // Pinned Team Notice triggers
+    const openNoticeBtn = root.querySelector("#btnOpenTeamNotice");
+    if (openNoticeBtn) openNoticeBtn.addEventListener("click", openTeamNoticeDialog);
+    root.querySelectorAll("[data-edit-team-notice]").forEach((btn) => {
+      btn.addEventListener("click", openTeamNoticeDialog);
+    });
+
+    // 1-tap "Mark Remaining Upcoming Matches as Yes"
+    const markRemYesBtn = root.querySelector("#btnMarkRemainingYes");
+    if (markRemYesBtn) {
+      markRemYesBtn.addEventListener("click", async () => {
+        const meId = ui.session.currentPlayerId;
+        if (!meId) return;
+        const upcoming = getSeasonMatches().filter((m) => !M.isMatchPast(m));
+        const unanswered = upcoming.filter((m) => {
+          const av = store.state.availability[`${m.id}_${meId}`];
+          return !av || !av.status || av.status === "pending";
+        });
+        if (!unanswered.length) return;
+        markRemYesBtn.disabled = true;
+        markRemYesBtn.textContent = "Saving...";
+        let savedCount = 0;
+        for (const m of unanswered) {
+          const ok = await runSave(
+            () => store.setAvailability(m.id, meId, "available"),
+            "Could not save availability"
+          );
+          if (!ok) break;
+          markMatchSaved(m.id);
+          savedCount++;
+        }
+        if (savedCount > 0) {
+          store.logAnalyticsEvent("availability_updated", { status: "available", source: "bulk_remaining_yes" });
+          showToast(`Marked ${savedCount} upcoming match${savedCount === 1 ? "" : "es"} as Yes!`);
+        }
+        renderMain();
+      });
+    }
 
     // Landing Page & Not Found events
     const createTeamBtn = root.querySelector("#btnLandingCreateTeam") || root.querySelector("#btnNotFoundCreate");
@@ -3613,8 +3964,10 @@
         ui.selectedMatchId = matchId;
         ui.scoreMatchId = matchId;
         ui.matchSubTab = subTab || "lineup";
+        ui.scorecardDirty = false;
         ui.activeTab = "lineup";
         renderAll();
+        scrollToTop();
       });
     });
 
@@ -3622,7 +3975,21 @@
     root.querySelectorAll("[data-match-sub]").forEach((btn) => {
       btn.addEventListener("click", () => {
         ui.matchSubTab = btn.getAttribute("data-match-sub");
+        ui.scorecardDirty = false;
         renderMain();
+      });
+    });
+
+    // Captain Pre-Match Progress Checklist toggles
+    root.querySelectorAll("[data-cap-check]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        if (!ui.session.isCaptainUnlocked) return;
+        const key = btn.getAttribute("data-cap-check");
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match || !M.CAPTAIN_CHECKLIST_KEYS.includes(key)) return;
+        const nextCl = M.normalizeCaptainChecklist(match.captainChecklist);
+        nextCl[key] = !nextCl[key];
+        await runSave(() => store.upsertMatch({ ...match, captainChecklist: nextCl }), "Could not update checklist");
       });
     });
 
@@ -3646,6 +4013,7 @@
         ui.activeTab = "messaging";
         refreshMsgDraft();
         renderAll();
+        scrollToTop();
       });
     });
 
@@ -3767,12 +4135,14 @@
         ui.activeTab = "messaging";
         refreshMsgDraft();
         renderAll();
+        scrollToTop();
       });
     }
 
     // Copy shareable link
     const copyLinkHandler = async () => {
       await MSG.copyToClipboard(getShareUrl());
+      markTeamLinkShared();
       showToast("Shareable team link copied!");
     };
     const cl1 = root.querySelector("#btnCopyShareLink");
@@ -3797,6 +4167,7 @@
         ui.syncPreview = null;
         ui.activeTab = "sync";
         renderAll();
+        scrollToTop();
       });
     });
 
@@ -3806,6 +4177,7 @@
       lineupSel.addEventListener("change", () => {
         ui.selectedMatchId = lineupSel.value;
         ui.scoreMatchId = lineupSel.value;
+        ui.scorecardDirty = false;
         renderMain();
       });
     }
@@ -3906,8 +4278,15 @@
       clearLineupBtn.addEventListener("click", async () => {
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
-        await store.upsertMatch({ ...match, lineup: {} });
-        showToast("Lineup cleared");
+        const assignedCount = M.getAssignedPlayerIds(match).size;
+        const defaultedCount = Object.keys(match.lineup || {}).filter((k) => M.isCourtDefaulted(match, k)).length;
+        if (assignedCount === 0 && defaultedCount === 0) {
+          showToast("Lineup is already empty");
+          return;
+        }
+        if (!global.confirm(`Clear the entire lineup for vs ${match.opponent}?`)) return;
+        const ok = await runSave(() => store.upsertMatch({ ...match, lineup: {} }), "Could not clear lineup");
+        if (ok) showToast("Lineup cleared");
       });
     }
 
@@ -3947,10 +4326,37 @@
         ui.activeTab = "messaging";
         refreshMsgDraft();
         renderAll();
+        scrollToTop();
       });
     }
 
     // ---- Roster events ----
+    const rosterPickNameBtn = root.querySelector("#btnRosterPickName");
+    if (rosterPickNameBtn) {
+      rosterPickNameBtn.addEventListener("click", () => openPlayerPickerDialog());
+    }
+
+    root.querySelectorAll("[data-self-pref]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const [playerId, pref] = btn.getAttribute("data-self-pref").split("|");
+        if (!playerId || !["Singles", "Doubles", "Both"].includes(pref)) return;
+        const player = store.state.players.find((p) => p.id === playerId);
+        if (!player || player.preferredCourt === pref) return;
+        const ok = await runSave(
+          () => store.updatePlayerPreference(playerId, pref),
+          "Could not save court preference"
+        );
+        if (!ok) return;
+        ui.savedPlayerPrefId = playerId;
+        if (ui.savedPlayerPrefTimer) clearTimeout(ui.savedPlayerPrefTimer);
+        ui.savedPlayerPrefTimer = setTimeout(() => {
+          ui.savedPlayerPrefId = "";
+          if (ui.activeTab === "roster") renderMain();
+        }, 2500);
+        renderMain();
+        showToast(`Court preference saved: ${pref}`);
+      });
+    });
     const rSearch = root.querySelector("#rosterSearchInput");
     if (rSearch) {
       rSearch.addEventListener("input", () => {
@@ -4046,7 +4452,20 @@
 
     const oppNameIn = root.querySelector("#oppCapNameInline");
     const oppPhoneIn = root.querySelector("#oppCapPhoneInline");
+    const callOppBtn = root.querySelector("#btnCallOppCap");
     if (oppNameIn && oppPhoneIn) {
+      const syncCallOppLink = () => {
+        if (!callOppBtn) return;
+        const norm = M.normalizePhone(oppPhoneIn.value);
+        if (norm) {
+          callOppBtn.href = `tel:${norm}`;
+          callOppBtn.hidden = false;
+        } else {
+          callOppBtn.href = "#";
+          callOppBtn.hidden = true;
+        }
+      };
+      oppPhoneIn.addEventListener("input", syncCallOppLink);
       const saveOppInline = async () => {
         const match = store.state.matches.find((m) => m.id === ui.msgMatchId);
         if (!match) return;
@@ -4107,6 +4526,26 @@
       copyMsgBtn.addEventListener("click", async () => {
         await MSG.copyToClipboard(ui.msgBody);
         showToast("Message copied to clipboard!");
+      });
+    }
+
+    const shareMsgBtn = root.querySelector("#btnShareMessage");
+    if (shareMsgBtn) {
+      shareMsgBtn.addEventListener("click", async () => {
+        const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
+        const title = match
+          ? `${M.formatMatchDate(match.date)} vs ${match.opponent}`
+          : (store.state.team.name || "Team Message");
+        if (global.navigator && typeof global.navigator.share === "function") {
+          try {
+            await global.navigator.share({ title, text: ui.msgBody });
+            return;
+          } catch (err) {
+            if (err && err.name === "AbortError") return;
+          }
+        }
+        await MSG.copyToClipboard(ui.msgBody);
+        showToast("Message copied! Paste into WhatsApp, GroupMe, or any app.");
       });
     }
 
@@ -4303,12 +4742,15 @@
         e.preventDefault();
         if (!ui.session.isCaptainUnlocked) return;
         const tlUrlInput = root.querySelector("#cfgTlUrl");
+        const noticeInput = root.querySelector("#cfgTeamNotice");
         const nextUrl = tlUrlInput ? tlUrlInput.value.trim() : (store.state.team.tennisLinkUrl || "");
+        const nextNotice = noticeInput ? noticeInput.value.trim().slice(0, 280) : (store.state.team.teamNotice || "");
         const ok = await runSave(async () => {
           await store.updateTeam({
             name: root.querySelector("#cfgTeamName").value.trim() || "USTA Team",
             homeFacility: root.querySelector("#cfgHomeFacility").value.trim(),
-            tennisLinkUrl: nextUrl
+            tennisLinkUrl: nextUrl,
+            teamNotice: nextNotice
           });
           // Clear any stale/placeholder per-season override on the active season so the saved Team URL takes effect immediately
           const activeSeason = getActiveSeason();
@@ -4500,51 +4942,115 @@
       });
 
       const badge = root.querySelector("#liveTeamScoreBadge");
+      const badgeBottom = root.querySelector("#liveTeamScoreBadgeBottom");
+      const bCls =
+        ev.result === "loss" ? "badge-loss" : ev.result === "tie" ? "badge-tie" : ev.result === "win" ? "badge-win" : "badge-muted";
+      const badgeText = ev.teamScore || (match.status === "rained_out" ? "Rained Out" : "Scheduled");
       if (badge) {
-        const bCls =
-          ev.result === "loss" ? "badge-loss" : ev.result === "tie" ? "badge-tie" : ev.result === "win" ? "badge-win" : "badge-muted";
         badge.className = `badge ${bCls}`;
-        badge.textContent = ev.teamScore || "Scheduled";
+        badge.textContent = badgeText;
+      }
+      if (badgeBottom) {
+        badgeBottom.className = `badge ${bCls}`;
+        badgeBottom.textContent = badgeText;
       }
     };
 
+    const markScorecardDirty = () => {
+      ui.scorecardDirty = true;
+      const dirtyEl = root.querySelector("#scorecardDirtyBadge");
+      if (dirtyEl) {
+        dirtyEl.className = "score-dirty-pill is-dirty";
+        dirtyEl.textContent = "● Unsaved score changes";
+      }
+    };
+
+    const scoreFieldOrder = ["s1Us", "s1Them", "s2Us", "s2Them", "s3Us", "s3Them"];
     const scContainer = root.querySelector("#scorecardCourtsContainer");
     if (scContainer) {
-      scContainer.addEventListener("input", updateLiveScorePreview);
-      scContainer.addEventListener("change", updateLiveScorePreview);
-    }
-
-    const saveScoreBtn = root.querySelector("#btnSaveScorecard");
-    if (saveScoreBtn) {
-      saveScoreBtn.addEventListener("click", async () => {
-        const season = getActiveSeason();
-        const match = getSeasonMatches().find((m) => m.id === ui.selectedMatchId);
-        if (!match) return;
-        const courtScores = collectScorecardFromDom();
-        const ev = M.evaluateMatchScore({ ...match, courtScores, teamScore: "" }, season);
-        const statusEl = root.querySelector("#scoreMatchStatus");
-        let nextStatus = statusEl ? statusEl.value : match.status;
-        if (ev.courtsRecorded > 0 && nextStatus === "scheduled") {
-          nextStatus = "completed";
+      scContainer.addEventListener("input", (e) => {
+        const target = e.target;
+        if (target && target.classList && target.classList.contains("score-num")) {
+          const clean = target.value.replace(/[^\d]/g, "").slice(0, 2);
+          if (target.value !== clean) target.value = clean;
+          const field = target.getAttribute("data-score-field");
+          const idx = scoreFieldOrder.indexOf(field);
+          if (idx >= 0 && idx < scoreFieldOrder.length - 1) {
+            const isSet3 = field === "s3Us" || field === "s3Them";
+            const shouldAdvance = isSet3
+              ? clean.length === 2 || (clean.length === 1 && /^[03-9]$/.test(clean))
+              : clean.length === 2 || (clean.length === 1 && /^[0-7]$/.test(clean));
+            if (shouldAdvance) {
+              const row = target.closest("[data-score-court]");
+              const nextEl = row && row.querySelector(`[data-score-field="${scoreFieldOrder[idx + 1]}"]`);
+              if (nextEl) {
+                nextEl.focus();
+                if (typeof nextEl.select === "function") nextEl.select();
+              }
+            }
+          }
         }
-        try {
-          await store.saveMatchScores(match.id, {
-            courtScores,
-            teamScore: ev.teamScore || "",
-            status: nextStatus
-          });
-          store.logAnalyticsEvent("scorecard_saved", { match_status: nextStatus });
-          showToast(ev.teamScore ? `Scorecard saved (${ev.teamScore})!` : "Scorecard saved!");
-        } catch (err) {
-          store.logAnalyticsEvent("app_error", { context: "save_scorecard", error_code: String((err && err.code) || "unknown").slice(0, 40) });
-          showToast(`Could not save scorecard: ${err.message || err}`);
+        markScorecardDirty();
+        updateLiveScorePreview();
+      });
+      scContainer.addEventListener("keydown", (e) => {
+        const target = e.target;
+        if (e.key === "Backspace" && target && target.classList && target.classList.contains("score-num") && !target.value) {
+          const field = target.getAttribute("data-score-field");
+          const idx = scoreFieldOrder.indexOf(field);
+          if (idx > 0) {
+            const row = target.closest("[data-score-court]");
+            const prevEl = row && row.querySelector(`[data-score-field="${scoreFieldOrder[idx - 1]}"]`);
+            if (prevEl) prevEl.focus();
+          }
         }
       });
+      scContainer.addEventListener("change", () => {
+        markScorecardDirty();
+        updateLiveScorePreview();
+      });
     }
+
+    const scoreStatusSel = root.querySelector("#scoreMatchStatus");
+    if (scoreStatusSel) {
+      scoreStatusSel.addEventListener("change", markScorecardDirty);
+    }
+
+    const saveScorecardHandler = async () => {
+      const season = getActiveSeason();
+      const match = getSeasonMatches().find((m) => m.id === ui.selectedMatchId);
+      if (!match) return;
+      const courtScores = collectScorecardFromDom();
+      const ev = M.evaluateMatchScore({ ...match, courtScores, teamScore: "" }, season);
+      const statusEl = root.querySelector("#scoreMatchStatus");
+      let nextStatus = statusEl ? statusEl.value : match.status;
+      if (ev.courtsRecorded > 0 && nextStatus === "scheduled") {
+        nextStatus = "completed";
+      }
+      try {
+        await store.saveMatchScores(match.id, {
+          courtScores,
+          teamScore: ev.teamScore || "",
+          status: nextStatus
+        });
+        ui.scorecardDirty = false;
+        store.logAnalyticsEvent("scorecard_saved", { match_status: nextStatus });
+        showToast(ev.teamScore ? `Scorecard saved (${ev.teamScore})!` : "Scorecard saved!");
+      } catch (err) {
+        store.logAnalyticsEvent("app_error", { context: "save_scorecard", error_code: String((err && err.code) || "unknown").slice(0, 40) });
+        showToast(`Could not save scorecard: ${err.message || err}`);
+      }
+    };
+
+    const saveScoreBtn = root.querySelector("#btnSaveScorecard");
+    const saveScoreBtnBottom = root.querySelector("#btnSaveScorecardBottom");
+    if (saveScoreBtn) saveScoreBtn.addEventListener("click", saveScorecardHandler);
+    if (saveScoreBtnBottom) saveScoreBtnBottom.addEventListener("click", saveScorecardHandler);
 
     const clearScoreBtn = root.querySelector("#btnClearScorecard");
     if (clearScoreBtn) {
       clearScoreBtn.addEventListener("click", async () => {
+        if (!ui.session.isCaptainUnlocked) return;
         const match = getSeasonMatches().find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
         if (!global.confirm(`Clear all entered court scores for vs ${match.opponent}?`)) return;
@@ -4554,6 +5060,7 @@
             teamScore: "",
             status: match.status === "completed" ? "scheduled" : match.status
           });
+          ui.scorecardDirty = false;
           showToast("Match scores cleared");
         } catch (err) {
           showToast(`Could not clear scores: ${err.message || err}`);
@@ -4592,11 +5099,13 @@
       btn.addEventListener("click", () => {
         const prevTab = ui.activeTab;
         ui.activeTab = btn.getAttribute("data-tab");
+        ui.scorecardDirty = false;
         store.logAnalyticsEvent("tab_view", { tab_name: ui.activeTab });
         if (ui.activeTab === "messaging" && (prevTab !== "messaging" || !ui.msgBody)) {
           refreshMsgDraft();
         }
         renderAll();
+        scrollToTop();
       });
     });
 
@@ -4649,7 +5158,8 @@
     if (textSizeBtn) {
       textSizeBtn.addEventListener("click", () => {
         ui.largeText = !ui.largeText;
-        saveUserPrefs({ largeText: ui.largeText });
+        savedPrefs.largeText = ui.largeText;
+        saveUserPrefs(savedPrefs);
         applyTextSizePref();
         showToast(ui.largeText ? "Larger text enabled" : "Normal text size restored");
       });

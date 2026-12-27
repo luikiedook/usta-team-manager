@@ -259,6 +259,18 @@
 
   const DEFAULT_LINE_MARKER = "__DEFAULT__";
 
+  const CAPTAIN_CHECKLIST_KEYS = ["oppConfirmed", "lineupSent", "lineupsExchanged", "scoresPosted"];
+
+  function normalizeCaptainChecklist(cl) {
+    const src = cl && typeof cl === "object" ? cl : {};
+    return {
+      oppConfirmed: Boolean(src.oppConfirmed),
+      lineupSent: Boolean(src.lineupSent),
+      lineupsExchanged: Boolean(src.lineupsExchanged),
+      scoresPosted: Boolean(src.scoresPosted)
+    };
+  }
+
   function isCourtDefaulted(match, slotKey) {
     const arr = match && match.lineup && match.lineup[slotKey];
     return Array.isArray(arr) && arr.includes(DEFAULT_LINE_MARKER);
@@ -803,6 +815,7 @@
         status: "completed",
         teamScore: "W 4-1",
         ballsAssignedTo: "Alex Rivera",
+        captainChecklist: { oppConfirmed: true, lineupSent: true, lineupsExchanged: true, scoresPosted: true },
         notes: "Courts 1-5 reserved. Bring 1 can of Penn Extra Duty per court.",
         lineup: {
           "1S": ["p_02"],
@@ -834,6 +847,7 @@
         status: "scheduled",
         teamScore: "",
         ballsAssignedTo: "Marcus Chen",
+        captainChecklist: { oppConfirmed: true, lineupSent: true, lineupsExchanged: false, scoresPosted: false },
         notes: "Arrive by 1:30 PM for warm-up. Courts 2-6 reserved.",
         lineup: {
           "1S": ["p_02"],
@@ -1054,6 +1068,7 @@
         homeFacility: "South Austin Tennis Center",
         activeSeasonId: winterId,
         tennisLinkUrl: DEFAULT_USTA_URL,
+        teamNotice: "Courts 2-6 reserved this week — Doubles warms up at 1:30 PM; Singles starts right after as courts open.",
         captainPinHash: null, // Computed lazily for default PIN "1234"
         defaultPinHint: "1234"
       },
@@ -1088,6 +1103,8 @@
     normalizePhone,
     formatPhoneDisplay,
     DEFAULT_LINE_MARKER,
+    CAPTAIN_CHECKLIST_KEYS,
+    normalizeCaptainChecklist,
     isCourtDefaulted,
     getAssignedPlayerIds,
     getPlayerSeasonStats,
