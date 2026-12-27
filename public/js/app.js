@@ -128,6 +128,106 @@
     ui.session = store.getSession(store.activeTeamId);
   }
 
+  function resetTeamUiState() {
+    Object.values(ui.savedMatchIds).forEach((t) => clearTimeout(t));
+    ui.savedMatchIds = {};
+    ui.selectedMatchId = "";
+    ui.scoreMatchId = "";
+    ui.matchSubTab = "lineup";
+    ui.availViewMode = "auto";
+    ui.scheduleFilter = "upcoming";
+    ui.skippedWelcome = false;
+    ui.weatherRequestedKeys.clear();
+    ui.rosterSearch = "";
+    ui.rosterFilter = "all";
+    ui.msgAudience = "team";
+    ui.msgTemplateId = "availability";
+    ui.msgMatchId = "";
+    ui.msgSinglePlayerId = "";
+    ui.msgUserEdited = false;
+    ui.msgBody = "";
+    ui.msgExcludedIds = new Set();
+    ui.syncPasteText = "";
+    ui.syncPreview = null;
+  }
+
+  function getSuggestedSeason() {
+    const now = new Date();
+    const m = now.getMonth(); // 0=Jan..11=Dec
+    const y = now.getFullYear();
+    if (m <= 1) return { name: `Spring ${y}`, type: "spring", singles: 2, doubles: 3 };
+    if (m <= 4) return { name: `Summer ${y}`, type: "summer", singles: 2, doubles: 3 };
+    if (m <= 7) return { name: `Fall ${y}`, type: "fall", singles: 2, doubles: 3 };
+    if (m <= 10) return { name: `Winter ${y}-${String((y + 1) % 100).padStart(2, "0")}`, type: "winter", singles: 1, doubles: 4 };
+    return { name: `Winter ${y + 1}`, type: "winter", singles: 1, doubles: 4 };
+  }
+
+  function openSwitchTeamDialog() {
+    const recent = store.getRecentTeams();
+    const curId = store.activeTeamId;
+    openDialog(
+      "Switch Team",
+      `<p class="section-sub" style="margin:0 0 14px">Jump between teams you've opened on this device.</p>
+       <div class="recent-teams-list">
+         ${recent
+           .map(
+             (t) => `<div class="recent-team-row">
+               <button type="button" class="recent-team-btn ${t.id === curId ? "is-current" : ""}" data-modal-switch-team="${esc(t.id)}">
+                 <div>
+                   <div class="recent-team-name">${esc(t.name || t.id)}</div>
+                   <div class="recent-team-slug">?team=${esc(t.id)}</div>
+                 </div>
+                 <span class="recent-team-arrow">${t.id === curId ? "Current" : "Open →"}</span>
+               </button>
+             </div>`
+           )
+           .join("")}
+       </div>
+       <div class="btn-row" style="justify-content:space-between;margin-top:16px">
+         <button type="button" class="btn btn-sm" id="btnSwitchModalHome">Home / Open Another</button>
+         ${store.canUseCloud() ? `<button type="button" class="btn btn-primary btn-sm" id="btnSwitchModalCreate">+ Create Team</button>` : ""}
+       </div>`,
+      (body) => {
+        body.querySelectorAll("[data-modal-switch-team]").forEach((btn) => {
+          btn.addEventListener("click", async () => {
+            const tid = btn.getAttribute("data-modal-switch-team");
+            closeDialog();
+            if (tid === store.activeTeamId) return;
+            resetTeamUiState();
+            ui.justCreatedTeam = false;
+            ui.isLoading = true;
+            renderAll();
+            const ok = await store.openTeamById(tid, { updateUrl: true });
+            syncSessionFromStore();
+            ui.isLoading = false;
+            if (ok) {
+              ui.activeTab = "schedule";
+              refreshMsgDraft();
+            }
+            renderAll();
+          });
+        });
+        const homeBtn = body.querySelector("#btnSwitchModalHome");
+        if (homeBtn) {
+          homeBtn.addEventListener("click", () => {
+            closeDialog();
+            resetTeamUiState();
+            ui.justCreatedTeam = false;
+            store.openLanding();
+            renderAll();
+          });
+        }
+        const createBtn = body.querySelector("#btnSwitchModalCreate");
+        if (createBtn) {
+          createBtn.addEventListener("click", () => {
+            closeDialog();
+            openCreateTeamDialog();
+          });
+        }
+      }
+    );
+  }
+
   function getShareUrl() {
     const url = new URL(global.location.href);
     url.searchParams.delete("home");
@@ -474,37 +574,38 @@
   }
 
   function openCreateTeamDialog() {
+    const sug = getSuggestedSeason();
     openDialog(
       "Create Your League Team",
       `<p class="section-sub" style="margin:0 0 14px">Set up your own private team space in 30 seconds. Your roster, schedule, and phone numbers stay completely separate from every other team.</p>
        <form id="createTeamForm" class="form-grid">
          <div class="form-field full">
            <label for="ctName">Team Name *</label>
-           <input id="ctName" class="input" maxlength="80" placeholder="e.g., Barton Creek Aces 3.5" required />
+           <input id="ctName" class="input" maxlength="80" placeholder="e.g., Oak Ridge Aces 3.5" required />
          </div>
          <div class="form-field full">
            <label for="ctFacility">Home Facility / Club (optional)</label>
-           <input id="ctFacility" class="input" maxlength="120" placeholder="e.g., South Austin Tennis Center" />
+           <input id="ctFacility" class="input" maxlength="120" placeholder="e.g., Central Tennis Center" />
          </div>
          <div class="form-field">
            <label for="ctSeasonName">Season Name *</label>
-           <input id="ctSeasonName" class="input" maxlength="80" value="Spring 2027" required />
+           <input id="ctSeasonName" class="input" maxlength="80" value="${esc(sug.name)}" required />
          </div>
          <div class="form-field">
            <label for="ctSeasonType">Lineup Format</label>
            <select id="ctSeasonType" class="select">
              ${Object.entries(M.SEASON_PRESETS)
-               .map(([k, v]) => `<option value="${k}" ${k === "spring" ? "selected" : ""}>${esc(v.label)}</option>`)
+               .map(([k, v]) => `<option value="${k}" ${k === sug.type ? "selected" : ""}>${esc(v.label)}</option>`)
                .join("")}
            </select>
          </div>
          <div class="form-field">
            <label for="ctSingles">Singles Courts</label>
-           <input id="ctSingles" class="input" type="number" min="0" max="5" value="2" required />
+           <input id="ctSingles" class="input" type="number" min="0" max="5" value="${sug.singles}" required />
          </div>
          <div class="form-field">
            <label for="ctDoubles">Doubles Courts</label>
-           <input id="ctDoubles" class="input" type="number" min="0" max="5" value="3" required />
+           <input id="ctDoubles" class="input" type="number" min="0" max="5" value="${sug.doubles}" required />
          </div>
          <div class="form-field full">
            <label for="ctFlight">Flight / Division (optional)</label>
@@ -516,7 +617,7 @@
          </div>
          <div class="form-field full">
            <label for="ctPin">Create Your Captain PIN (4+ characters) *</label>
-           <input id="ctPin" class="input" type="password" minlength="4" maxlength="32" autocomplete="new-password" placeholder="Only share with your co-captain" required />
+           <input id="ctPin" class="input" type="password" minlength="4" maxlength="32" autocomplete="new-password" placeholder="Save this PIN & share only with your co-captain" required />
          </div>
          <div id="ctErr" class="form-field full" style="color:var(--red);font-size:0.84rem;font-weight:700;display:none"></div>
          <div class="form-field full btn-row" style="justify-content:flex-end">
@@ -544,6 +645,7 @@
           btn.disabled = true;
           btn.textContent = "Creating team...";
           try {
+            resetTeamUiState();
             await store.createNewTeam({
               teamName: body.querySelector("#ctName").value.trim(),
               homeFacility: body.querySelector("#ctFacility").value.trim(),
@@ -562,7 +664,7 @@
             closeDialog();
             refreshMsgDraft();
             renderAll();
-            showToast("Team created! Copy your link and import your roster below.");
+            showToast("Team created! Copy or text yourself your link below.");
           } catch (err) {
             errEl.textContent = err && err.message ? err.message : String(err);
             errEl.style.display = "block";
@@ -633,7 +735,7 @@
           <form id="openTeamForm" class="form-grid">
             <div class="form-field full">
               <label for="openTeamInput">Team Link or Team ID</label>
-              <input id="openTeamInput" class="input" placeholder="e.g., barton-creek-aces-k8m2 or full URL" required />
+              <input id="openTeamInput" class="input" placeholder="e.g., oak-ridge-aces-k8m2 or full URL" required />
             </div>
             <div class="form-field full">
               <button type="submit" class="btn btn-primary" style="width:100%;min-height:46px">Open Team →</button>
@@ -642,9 +744,9 @@
         </section>
 
         <section class="card" style="margin-top:0">
-          <h2 class="section-title">How It Works</h2>
+          <h2 class="section-title">How It Works &amp; Privacy</h2>
           <ul class="landing-feature-list">
-            <li><strong>Private per team:</strong> Each team gets its own unique link and Captain PIN. Player phone numbers stay hidden from non-captains.</li>
+            <li><strong>Privacy built in:</strong> Anyone with your private team link can view the schedule and mark availability. Player phone numbers, emails, and opposing captain contacts stay locked to captains with your PIN.</li>
             <li><strong>TennisLink friendly:</strong> Upload your TennisLink <em>Send to Excel</em> roster &amp; schedule files in seconds with safe Merge updates.</li>
             <li><strong>User-friendly mobile UI:</strong> Huge 1-tap Yes/Maybe/No buttons, lineup spot confirmation, Maps directions, and larger text mode.</li>
           </ul>
@@ -684,6 +786,7 @@
     const appFooter = document.getElementById("appFooter");
     const idBtn = document.getElementById("playerIdentityBtn");
     const idLabel = document.getElementById("playerIdentityLabel");
+    const switchHeaderBtn = document.getElementById("headerSwitchTeamBtn");
     const ustaLink = document.getElementById("headerUstaLink");
     const capBtn = document.getElementById("captainModeBtn");
     const footerCapBtn = document.getElementById("footerCaptainBtn");
@@ -692,6 +795,7 @@
       document.getElementById("headerTeamName").textContent = "CourtSide";
       document.getElementById("headerFlight").textContent = "Loading...";
       if (idBtn) idBtn.hidden = true;
+      if (switchHeaderBtn) switchHeaderBtn.hidden = true;
       if (ustaLink) ustaLink.hidden = true;
       if (capBtn) capBtn.hidden = true;
       if (desktopNav) desktopNav.hidden = true;
@@ -703,6 +807,7 @@
       document.getElementById("headerTeamName").textContent = "CourtSide";
       document.getElementById("headerFlight").textContent = "Free League Tennis Team Manager";
       if (idBtn) idBtn.hidden = true;
+      if (switchHeaderBtn) switchHeaderBtn.hidden = true;
       if (ustaLink) ustaLink.hidden = true;
       if (capBtn) capBtn.hidden = true;
       if (desktopNav) desktopNav.hidden = true;
@@ -731,6 +836,10 @@
     if (idBtn && idLabel) {
       idBtn.hidden = isWelcome || ui.isLoading;
       idLabel.textContent = mePlayer ? `Hi, ${mePlayer.name.split(" ")[0]}` : "Pick Your Name";
+    }
+
+    if (switchHeaderBtn) {
+      switchHeaderBtn.hidden = isWelcome || store.getRecentTeams().length < 2;
     }
 
     if (ustaLink) {
@@ -1711,17 +1820,27 @@
     const matchMapsUrl = M.buildMapsUrl(match.location, match.address);
 
     const shareUrl = getShareUrl();
+    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
+    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
+    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
+
     const justCreatedBannerHtml = ui.justCreatedTeam
       ? `<div class="just-created-banner">
           <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
           <div style="font-size:0.88rem;line-height:1.45">
-            1) Copy and save your private team link below &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
-            3) Text your link to teammates!
+            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
+            3) Share your link with teammates!
           </div>
           <div class="share-url-box" style="margin-top:10px">
             <code>${esc(shareUrl)}</code>
-            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
+              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
+            </div>
+          </div>
+          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
+            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
           </div>
         </div>`
       : "";
@@ -2023,17 +2142,27 @@
       .join("");
 
     const shareUrl = getShareUrl();
+    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
+    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
+    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
+
     const justCreatedBannerHtml = ui.justCreatedTeam
       ? `<div class="just-created-banner">
           <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
           <div style="font-size:0.88rem;line-height:1.45">
-            1) Copy and save your private team link below &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
-            3) Text your link to teammates!
+            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
+            3) Share your link with teammates!
           </div>
           <div class="share-url-box" style="margin-top:10px">
             <code>${esc(shareUrl)}</code>
-            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
+              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
+            </div>
+          </div>
+          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
+            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
           </div>
         </div>`
       : "";
@@ -2136,17 +2265,27 @@
     };
 
     const shareUrl = getShareUrl();
+    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
+    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
+    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
+
     const justCreatedBannerHtml = ui.justCreatedTeam
       ? `<div class="just-created-banner">
           <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
           <div style="font-size:0.88rem;line-height:1.45">
-            1) Copy and save your private team link below &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
-            3) Text your link to teammates!
+            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
+            3) Share your link with teammates!
           </div>
           <div class="share-url-box" style="margin-top:10px">
             <code>${esc(shareUrl)}</code>
-            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
+              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
+            </div>
+          </div>
+          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
+            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
           </div>
         </div>`
       : "";
@@ -2387,17 +2526,27 @@
     }
 
     const shareUrl = getShareUrl();
+    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
+    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
+    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
+
     const justCreatedBannerHtml = ui.justCreatedTeam
       ? `<div class="just-created-banner">
           <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
           <div style="font-size:0.88rem;line-height:1.45">
-            1) Copy and save your private team link below &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
-            3) Text your link to teammates!
+            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
+            3) Share your link with teammates!
           </div>
           <div class="share-url-box" style="margin-top:10px">
             <code>${esc(shareUrl)}</code>
-            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
+              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
+            </div>
+          </div>
+          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
+            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
           </div>
         </div>`
       : "";
@@ -2517,28 +2666,31 @@
           <div style="font-size:0.82rem;font-weight:700;color:var(--ink-700);margin-bottom:6px">Your Team's Private Share Link</div>
           <div class="share-url-box">
             <code>${esc(shareUrl)}</code>
-            <button type="button" class="btn btn-sm btn-primary" id="btnCopyShareLink2">🔗 Copy Link</button>
+            <div class="btn-row">
+              <button type="button" class="btn btn-sm btn-primary" id="btnCopyShareLink2">🔗 Copy Link</button>
+              <a class="btn btn-sm" href="${esc(selfSmsHref)}">📱 Text Myself</a>
+            </div>
           </div>
           <p style="margin:10px 0 0;font-size:0.78rem;color:var(--ink-500)">
-            Community tool offered free as-is — use <strong>Export JSON Backup</strong> under Advanced periodically to keep a personal copy of your season data.
+            Save your Captain PIN (or share it only with your co-captain)—for privacy, lost PINs cannot be recovered. Use <strong>Export JSON Backup</strong> below periodically to keep a personal copy of your season data.
           </p>
         </section>
       </div>
 
       <details class="card admin-advanced" ${store.firebaseError ? "open" : ""}>
         <summary>
-          <span>🔧 Advanced: Cloud Connection, Backups &amp; Reset</span>
+          <span>${isHostedCloud ? "💾 Backups &amp; Sync Status" : "🔧 Advanced: Cloud Connection, Backups &amp; Reset"}</span>
           <span class="status-chip ${store.mode === "firebase" ? "chip-live" : "chip-local"}">
-            ${store.mode === "firebase" ? "Firebase Live" : "Local Demo"}
+            ${store.mode === "firebase" ? "Cloud Live" : "Local Demo"}
           </span>
         </summary>
         <div class="admin-advanced-body">
           <p class="section-sub" style="margin:0 0 14px">
-            Cloud Sync Status: <strong>${store.mode === "firebase" ? "Connected to Firebase Live" : "Local Demo Mode (saved in this browser)"}</strong>
+            Sync Status: <strong>${store.mode === "firebase" ? "Connected to Cloud Live (offline-cached)" : "Local Demo Mode (saved in this browser)"}</strong>
             ${store.firebaseError ? ` — <span style="color:var(--red)">${esc(store.firebaseError)}</span>` : ""}
           </p>
 
-          <div class="btn-row" style="margin-bottom:16px">
+          <div class="btn-row" style="margin-bottom:${isHostedCloud ? "0" : "16px"}">
             <button type="button" class="btn btn-sm" id="btnExportBackup">⬇️ Export JSON Backup</button>
             <label class="btn btn-sm" style="cursor:pointer">
               ⬆️ Restore JSON Backup
@@ -2546,59 +2698,63 @@
             </label>
           </div>
 
-          <form id="firebaseConfigForm" class="form-grid">
-            <div class="form-field">
-              <label for="fbTeamId">Team Share ID (URL slug)</label>
-              <input id="fbTeamId" class="input" value="${esc(store.state.team.id || "my-usta-team")}" placeholder="austin-40-hardcourt" />
-            </div>
-            <div class="form-field">
-              <label for="fbProjectId">Firebase Project ID</label>
-              <input id="fbProjectId" class="input" value="${esc(fbCfg ? fbCfg.projectId : "")}" placeholder="my-tennis-team-123" />
-            </div>
-            <div class="form-field">
-              <label for="fbApiKey">apiKey</label>
-              <input id="fbApiKey" class="input" value="${esc(fbCfg ? fbCfg.apiKey : "")}" placeholder="AIza..." />
-            </div>
-            <div class="form-field">
-              <label for="fbAuthDomain">authDomain</label>
-              <input id="fbAuthDomain" class="input" value="${esc(fbCfg ? fbCfg.authDomain : "")}" placeholder="my-tennis-team-123.firebaseapp.com" />
-            </div>
-            <div class="form-field full">
-              <label for="fbAppId">appId</label>
-              <input id="fbAppId" class="input" value="${esc(fbCfg ? fbCfg.appId : "")}" placeholder="1:123456789:web:abcdef" />
-            </div>
-            <div class="form-field full btn-row">
-              <button type="submit" class="btn btn-primary btn-sm">☁️ Save &amp; Connect Firebase</button>
-              ${
-                store.mode === "firebase"
-                  ? `<button type="button" class="btn btn-sm btn-danger" id="btnDisconnectFb">Switch Back to Local Demo</button>`
-                  : ""
-              }
-            </div>
-          </form>
+          ${
+            !isHostedCloud
+              ? `<form id="firebaseConfigForm" class="form-grid">
+                  <div class="form-field">
+                    <label for="fbTeamId">Team Share ID (URL slug)</label>
+                    <input id="fbTeamId" class="input" value="${esc(store.state.team.id || "my-team")}" placeholder="my-league-team" />
+                  </div>
+                  <div class="form-field">
+                    <label for="fbProjectId">Firebase Project ID</label>
+                    <input id="fbProjectId" class="input" value="${esc(fbCfg ? fbCfg.projectId : "")}" placeholder="my-tennis-team-123" />
+                  </div>
+                  <div class="form-field">
+                    <label for="fbApiKey">apiKey</label>
+                    <input id="fbApiKey" class="input" value="${esc(fbCfg ? fbCfg.apiKey : "")}" placeholder="AIza..." />
+                  </div>
+                  <div class="form-field">
+                    <label for="fbAuthDomain">authDomain</label>
+                    <input id="fbAuthDomain" class="input" value="${esc(fbCfg ? fbCfg.authDomain : "")}" placeholder="my-tennis-team-123.firebaseapp.com" />
+                  </div>
+                  <div class="form-field full">
+                    <label for="fbAppId">appId</label>
+                    <input id="fbAppId" class="input" value="${esc(fbCfg ? fbCfg.appId : "")}" placeholder="1:123456789:web:abcdef" />
+                  </div>
+                  <div class="form-field full btn-row">
+                    <button type="submit" class="btn btn-primary btn-sm">☁️ Save &amp; Connect Firebase</button>
+                    ${
+                      store.mode === "firebase"
+                        ? `<button type="button" class="btn btn-sm btn-danger" id="btnDisconnectFb">Switch Back to Local Demo</button>`
+                        : ""
+                    }
+                  </div>
+                </form>
 
-          <details style="margin-top:14px">
-            <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:var(--court-blue)">
-              How to deploy free on Firebase Spark ($0, no credit card)
-            </summary>
-            <ol style="font-size:0.84rem;color:var(--ink-700);line-height:1.65;padding-left:20px;margin:10px 0 0">
-              <li>Create a free Firebase project at <strong>console.firebase.google.com</strong> (Spark plan — no billing required).</li>
-              <li>Enable <strong>Authentication → Anonymous</strong> and <strong>Cloud Firestore</strong> (Production mode).</li>
-              <li>Register a Web App, copy the config values into <code>public/js/firebase-config.js</code> (or paste them above).</li>
-              <li>From this project folder, deploy rules and hosting with:<br/>
-                <code>npx -y firebase-tools@latest login</code><br/>
-                <code>npx -y firebase-tools@latest deploy --only firestore:rules,hosting</code>
-              </li>
-            </ol>
-          </details>
+                <details style="margin-top:14px">
+                  <summary style="cursor:pointer;font-weight:700;font-size:0.86rem;color:var(--court-blue)">
+                    How to deploy free on Firebase Spark ($0, no credit card)
+                  </summary>
+                  <ol style="font-size:0.84rem;color:var(--ink-700);line-height:1.65;padding-left:20px;margin:10px 0 0">
+                    <li>Create a free Firebase project at <strong>console.firebase.google.com</strong> (Spark plan — no billing required).</li>
+                    <li>Enable <strong>Authentication → Anonymous</strong> and <strong>Cloud Firestore</strong> (Production mode).</li>
+                    <li>Register a Web App, copy the config values into <code>public/js/firebase-config.js</code> (or paste them above).</li>
+                    <li>From this project folder, deploy rules and hosting with:<br/>
+                      <code>npx -y firebase-tools@latest login</code><br/>
+                      <code>npx -y firebase-tools@latest deploy --only firestore:rules,hosting</code>
+                    </li>
+                  </ol>
+                </details>
 
-          <div class="danger-zone">
-            <div>
-              <strong style="color:var(--red);font-size:0.88rem">Danger Zone</strong>
-              <div style="font-size:0.8rem;color:var(--ink-500)">Overwrites your local browser data with sample Winter &amp; Spring demo teams.</div>
-            </div>
-            <button type="button" class="btn btn-sm btn-danger" id="btnResetDemo">Reset Demo Data</button>
-          </div>
+                <div class="danger-zone">
+                  <div>
+                    <strong style="color:var(--red);font-size:0.88rem">Danger Zone</strong>
+                    <div style="font-size:0.8rem;color:var(--ink-500)">Overwrites your local browser data with sample Winter &amp; Spring demo teams.</div>
+                  </div>
+                  <button type="button" class="btn btn-sm btn-danger" id="btnResetDemo">Reset Demo Data</button>
+                </div>`
+              : ""
+          }
         </div>
       </details>
     `;
@@ -2737,7 +2893,7 @@
          </div>
          <div class="form-field full">
            <label for="mOpp">Opponent Team Name</label>
-           <input id="mOpp" class="input" value="${esc(m.opponent)}" placeholder="e.g., Barton Creek Aces" required />
+           <input id="mOpp" class="input" value="${esc(m.opponent)}" placeholder="e.g., Oak Ridge Aces" required />
          </div>
          <div class="form-field">
            <label for="mHA">Home / Away</label>
@@ -2752,11 +2908,11 @@
          </div>
          <div class="form-field full">
            <label for="mLoc">Facility / Tennis Center</label>
-           <input id="mLoc" class="input" value="${esc(m.location || "")}" placeholder="South Austin Tennis Center" />
+           <input id="mLoc" class="input" value="${esc(m.location || "")}" placeholder="e.g., Central Tennis Center" />
          </div>
          <div class="form-field full">
            <label for="mAddr">Facility Address (optional)</label>
-           <input id="mAddr" class="input" value="${esc(m.address || "")}" placeholder="1000 Cumberland Rd" />
+           <input id="mAddr" class="input" value="${esc(m.address || "")}" placeholder="e.g., 123 Main St, City, ST" />
          </div>
          <div class="form-field">
            <label for="mOppCap">Opposing Captain Name</label>
@@ -2877,7 +3033,7 @@
          </div>
          <div class="form-field">
            <label for="pCity">City, State</label>
-           <input id="pCity" class="input" value="${esc(p.cityState || "")}" placeholder="Austin, TX" />
+           <input id="pCity" class="input" value="${esc(p.cityState || "")}" placeholder="City, ST" />
          </div>
          <div class="form-field" style="justify-content:center">
            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:18px">
@@ -3113,6 +3269,7 @@
     const demoBtn = root.querySelector("#btnLandingDemo");
     if (demoBtn) {
       demoBtn.addEventListener("click", async () => {
+        resetTeamUiState();
         ui.isLoading = true;
         renderAll();
         await store.openLocalDemo();
@@ -3130,6 +3287,7 @@
     const notFoundHome = root.querySelector("#btnNotFoundHome");
     if (notFoundHome) {
       notFoundHome.addEventListener("click", () => {
+        resetTeamUiState();
         store.openLanding();
         renderAll();
       });
@@ -3145,6 +3303,7 @@
           showToast("Enter a valid Team Link or Team ID.");
           return;
         }
+        resetTeamUiState();
         ui.isLoading = true;
         ui.justCreatedTeam = false;
         renderAll();
@@ -3162,6 +3321,7 @@
     root.querySelectorAll("[data-open-recent-team]").forEach((btn) => {
       btn.addEventListener("click", async () => {
         const tid = btn.getAttribute("data-open-recent-team");
+        resetTeamUiState();
         ui.isLoading = true;
         ui.justCreatedTeam = false;
         renderAll();
@@ -4266,6 +4426,11 @@
       idBtn.addEventListener("click", () => openPlayerPickerDialog());
     }
 
+    const headerSwitchBtn = document.getElementById("headerSwitchTeamBtn");
+    if (headerSwitchBtn) {
+      headerSwitchBtn.addEventListener("click", () => openSwitchTeamDialog());
+    }
+
     const handleCaptainToggle = () => {
       if (ui.session.isCaptainUnlocked) {
         ui.session.isCaptainUnlocked = false;
@@ -4291,6 +4456,7 @@
     const switchTeamBtn = document.getElementById("btnSwitchTeam");
     if (switchTeamBtn) {
       switchTeamBtn.addEventListener("click", () => {
+        resetTeamUiState();
         ui.justCreatedTeam = false;
         store.openLanding();
         renderAll();
