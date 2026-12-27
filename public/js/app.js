@@ -145,8 +145,12 @@
 
   function getUstaPageUrl() {
     const season = getActiveSeason();
-    const sUrl = season && season.tennisLinkUrl ? season.tennisLinkUrl : "";
-    const tUrl = store.state && store.state.team && store.state.team.tennisLinkUrl ? store.state.team.tennisLinkUrl : "";
+    const isCustom = (u) => {
+      const s = String(u || "").trim();
+      return Boolean(s && s !== M.DEFAULT_USTA_URL);
+    };
+    const sUrl = season && isCustom(season.tennisLinkUrl) ? season.tennisLinkUrl.trim() : "";
+    const tUrl = store.state && store.state.team && isCustom(store.state.team.tennisLinkUrl) ? store.state.team.tennisLinkUrl.trim() : "";
     return sUrl || tUrl || M.DEFAULT_USTA_URL;
   }
 
@@ -3960,12 +3964,20 @@
         e.preventDefault();
         if (!ui.session.isCaptainUnlocked) return;
         const tlUrlInput = root.querySelector("#cfgTlUrl");
-        await store.updateTeam({
-          name: root.querySelector("#cfgTeamName").value.trim() || "USTA Team",
-          homeFacility: root.querySelector("#cfgHomeFacility").value.trim(),
-          tennisLinkUrl: tlUrlInput ? tlUrlInput.value.trim() : (store.state.team.tennisLinkUrl || "")
-        });
-        showToast("Team settings saved");
+        const nextUrl = tlUrlInput ? tlUrlInput.value.trim() : (store.state.team.tennisLinkUrl || "");
+        const ok = await runSave(async () => {
+          await store.updateTeam({
+            name: root.querySelector("#cfgTeamName").value.trim() || "USTA Team",
+            homeFacility: root.querySelector("#cfgHomeFacility").value.trim(),
+            tennisLinkUrl: nextUrl
+          });
+          // Clear any stale/placeholder per-season override on the active season so the saved Team URL takes effect immediately
+          const activeSeason = getActiveSeason();
+          if (activeSeason && activeSeason.tennisLinkUrl && activeSeason.tennisLinkUrl !== nextUrl) {
+            await store.upsertSeason({ ...activeSeason, tennisLinkUrl: "" });
+          }
+        }, "Could not save team settings");
+        if (ok) showToast("Team settings saved");
       });
     }
 

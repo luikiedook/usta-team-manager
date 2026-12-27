@@ -422,13 +422,6 @@
       if (!loaded.team.tennisLinkUrl) {
         loaded.team.tennisLinkUrl = defaultUstaUrl;
       }
-      if (Array.isArray(loaded.seasons)) {
-        loaded.seasons.forEach((s) => {
-          if (!s.tennisLinkUrl) {
-            s.tennisLinkUrl = defaultUstaUrl;
-          }
-        });
-      }
       this.state = loaded;
       this.persistLocal();
     }
