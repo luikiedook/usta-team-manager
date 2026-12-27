@@ -646,7 +646,7 @@
           <ul class="landing-feature-list">
             <li><strong>Private per team:</strong> Each team gets its own unique link and Captain PIN. Player phone numbers stay hidden from non-captains.</li>
             <li><strong>TennisLink friendly:</strong> Upload your TennisLink <em>Send to Excel</em> roster &amp; schedule files in seconds with safe Merge updates.</li>
-            <li><strong>Senior-friendly mobile UI:</strong> Huge 1-tap Yes/Maybe/No buttons, lineup spot confirmation, Maps directions, and larger text mode.</li>
+            <li><strong>User-friendly mobile UI:</strong> Huge 1-tap Yes/Maybe/No buttons, lineup spot confirmation, Maps directions, and larger text mode.</li>
           </ul>
           <div style="margin-top:14px;font-size:0.86rem;color:var(--ink-500)">
             Enjoying this free tool? <a href="https://buymeacoffee.com/luikiedook" target="_blank" rel="noopener noreferrer" style="color:var(--court-blue);font-weight:700">☕ Buy the creator a coffee</a>

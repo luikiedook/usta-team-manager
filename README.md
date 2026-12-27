@@ -16,7 +16,7 @@ A zero-build-step, multi-team web app for managing USTA League tennis teams—bu
   - **Merge & Update (Recommended)** preserves saved phone numbers, captain notes, availability, lineups, and scores when re-importing mid-season
   - Automatically handles whole-number NTRP ratings (`3` → `3.0`), extracts Captain/Co-Captain info, auto-detects Home vs. Away, and pulls Opposing Captain names & phone numbers
   - Displays **30-minute earlier warm-up times** on the Schedule page (e.g., a `1:00 PM` match shows `12:30 PM` warm-up)
-- **Senior-Friendly Mobile UX**:
+- **User-Friendly Mobile UX**:
   - Zero-password **"Tap Your Name"** welcome screen, large 1-tap **Yes / Maybe / No** buttons, **1-tap Lineup Spot Confirmation**, **Save & Text Captain** notes, **Apple/Google Maps Directions**, **`.ics` Calendar export**, **match-time weather forecast** (Open-Meteo, $0), and a **Larger Text (`A / A+`)** footer toggle
 - **Captain Lineup Builder & Intelligence**:
   - Multi-device synced **Captain PIN** (stored as a non-listable hash in Firestore)
