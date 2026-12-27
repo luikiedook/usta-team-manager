@@ -456,6 +456,7 @@
 
   global.CourtSideWeather = {
     getMatchWeatherKey,
+    getDaysUntilMatch,
     getCachedMatchWeather,
     fetchMatchWeather
   };

@@ -3272,14 +3272,20 @@
         resetTeamUiState();
         ui.isLoading = true;
         renderAll();
-        await store.openLocalDemo();
-        syncSessionFromStore();
-        ui.justCreatedTeam = false;
-        ui.skippedWelcome = true;
-        ui.activeTab = "schedule";
-        ui.isLoading = false;
-        refreshMsgDraft();
-        renderAll();
+        try {
+          await store.openLocalDemo();
+          syncSessionFromStore();
+          ui.justCreatedTeam = false;
+          ui.skippedWelcome = true;
+          ui.activeTab = "schedule";
+          refreshMsgDraft();
+        } catch (err) {
+          console.error("Failed to open sample team:", err);
+          showToast(`Could not load sample team: ${err && err.message ? err.message : err}`);
+        } finally {
+          ui.isLoading = false;
+          renderAll();
+        }
         showToast("Exploring Sample Team (offline demo — PIN: 1234)");
       });
     }
@@ -4488,7 +4494,9 @@
     store.subscribe(() => {
       if (!ui.isLoading) renderAll();
     });
-    await store.init();
+    await store.init().catch((err) => {
+      console.error("App init error:", err);
+    });
     syncSessionFromStore();
     ui.isLoading = false;
     refreshMsgDraft();
