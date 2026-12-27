@@ -963,12 +963,34 @@
           Double-check the link your captain shared, or start a brand-new team below.
         </p>
         <div class="btn-row" style="justify-content:center;margin-top:16px">
-          <button type="button" class="btn btn-primary" id="btnNotFoundHome">← Back to Home</button>
+          ${store.missingTeamId ? `<button type="button" class="btn btn-primary" id="btnRetryConnect">🔄 Try Again</button>` : ""}
+          <button type="button" class="btn" id="btnNotFoundHome">← Back to Home</button>
           ${
             store.canUseCloud()
               ? `<button type="button" class="btn btn-volt" id="btnNotFoundCreate">+ Create a New Team</button>`
               : ""
           }
+        </div>
+      </section>
+    `;
+  }
+
+  function renderConnectionErrorView() {
+    const errDetail = store.firebaseError ? String(store.firebaseError).slice(0, 220) : "Network or cloud sync error";
+    return `
+      <section class="card welcome-card" style="text-align:center">
+        <div style="font-size:2.4rem">📡</div>
+        <h2 class="welcome-title">Couldn't Connect to Your Team</h2>
+        <p class="welcome-sub">
+          We couldn't reach the server to load <strong>${esc(store.missingTeamId || "this team")}</strong>.<br/>
+          If you opened this link inside Messages or another app, try opening it in <strong>Safari</strong> or <strong>Chrome</strong>, or check your Wi-Fi / VPN connection.
+        </p>
+        <div class="callout callout-warn" style="text-align:left;max-width:460px;margin:0 auto 14px;font-size:0.82rem">
+          <strong>Details:</strong> ${esc(errDetail)}
+        </div>
+        <div class="btn-row" style="justify-content:center;margin-top:14px">
+          <button type="button" class="btn btn-volt" id="btnRetryConnect">🔄 Try Again</button>
+          <button type="button" class="btn" id="btnNotFoundHome">← Back to Home</button>
         </div>
       </section>
     `;
@@ -998,7 +1020,7 @@
       return;
     }
 
-    if (store.viewState === "landing" || store.viewState === "not_found" || !store.state) {
+    if (store.viewState === "landing" || store.viewState === "not_found" || store.viewState === "connection_error" || !store.state) {
       document.getElementById("headerTeamName").textContent = "CourtSide";
       document.getElementById("headerFlight").textContent = "Free League Tennis Team Manager";
       if (idBtn) idBtn.hidden = true;
@@ -3636,6 +3658,11 @@
       bindMainEvents(main);
       return;
     }
+    if (store.viewState === "connection_error") {
+      main.innerHTML = renderConnectionErrorView();
+      bindMainEvents(main);
+      return;
+    }
     if (store.viewState === "not_found" || !store.state) {
       main.innerHTML = renderNotFoundView();
       bindMainEvents(main);
@@ -3804,6 +3831,24 @@
           renderAll();
         }
         showToast("Sample Team loaded in Captain Mode — try the 💬 Texts tab!");
+      });
+    }
+
+    const retryBtn = root.querySelector("#btnRetryConnect");
+    if (retryBtn) {
+      retryBtn.addEventListener("click", async () => {
+        const tid = store.missingTeamId || store.activeTeamId;
+        if (!tid) return;
+        ui.isLoading = true;
+        renderAll();
+        const ok = await store.openTeamById(tid, { updateUrl: true });
+        syncSessionFromStore();
+        ui.isLoading = false;
+        if (ok) {
+          ui.activeTab = "schedule";
+          refreshMsgDraft();
+        }
+        renderAll();
       });
     }
 

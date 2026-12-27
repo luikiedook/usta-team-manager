@@ -398,7 +398,7 @@
           this.firebaseError = err && err.message ? err.message : String(err);
           this.mode = "local";
           if (!hadCache) {
-            this.viewState = "not_found";
+            this.viewState = "connection_error";
             this.missingTeamId = cleanId;
             this.state = null;
             this.notify();
@@ -1040,7 +1040,7 @@
       const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(config);
       const auth = authMod.getAuth(app);
 
-      // Enable IndexedDB persistentLocalCache so returning phones only incur Firestore reads for changed docs
+      // Enable IndexedDB persistentLocalCache + auto-detect long-polling for mobile cellular/VPN/Safari reliability
       let db;
       try {
         if (typeof fsMod.initializeFirestore === "function" && typeof fsMod.persistentLocalCache === "function") {
@@ -1048,13 +1048,24 @@
             typeof fsMod.persistentMultipleTabManager === "function"
               ? fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
               : fsMod.persistentLocalCache();
-          db = fsMod.initializeFirestore(app, { localCache: cacheCfg });
+          db = fsMod.initializeFirestore(app, {
+            localCache: cacheCfg,
+            experimentalAutoDetectLongPolling: true
+          });
+        } else if (typeof fsMod.initializeFirestore === "function") {
+          db = fsMod.initializeFirestore(app, { experimentalAutoDetectLongPolling: true });
         } else {
           db = fsMod.getFirestore(app);
         }
       } catch (cacheErr) {
         console.warn("Using default Firestore cache:", cacheErr && cacheErr.message ? cacheErr.message : cacheErr);
-        db = fsMod.getFirestore(app);
+        try {
+          db = typeof fsMod.initializeFirestore === "function"
+            ? fsMod.initializeFirestore(app, { experimentalAutoDetectLongPolling: true })
+            : fsMod.getFirestore(app);
+        } catch (_) {
+          db = fsMod.getFirestore(app);
+        }
       }
 
       if (typeof auth.authStateReady === "function") {
@@ -1062,6 +1073,9 @@
       }
       if (!auth.currentUser) {
         await authMod.signInAnonymously(auth);
+      }
+      if (auth.currentUser && typeof auth.currentUser.getIdToken === "function") {
+        await auth.currentUser.getIdToken().catch(() => {});
       }
 
       this._fbRuntime = { projectId: config.projectId, app, auth, db, authMod, fsMod, base };
@@ -1200,7 +1214,19 @@
       }
 
       const teamRef = fsMod.doc(db, "teams", cleanTeamId);
-      const teamSnap = await fsMod.getDoc(teamRef);
+      let teamSnap;
+      try {
+        teamSnap = typeof fsMod.getDocFromServer === "function"
+          ? await fsMod.getDocFromServer(teamRef)
+          : await fsMod.getDoc(teamRef);
+      } catch (firstErr) {
+        console.warn("Initial team lookup failed, retrying with fresh auth token:", firstErr && firstErr.message ? firstErr.message : firstErr);
+        if (auth.currentUser && typeof auth.currentUser.getIdToken === "function") {
+          await auth.currentUser.getIdToken(true).catch(() => {});
+        }
+        await new Promise((r) => setTimeout(r, 800));
+        teamSnap = await fsMod.getDoc(teamRef);
+      }
       const curUid = auth.currentUser.uid;
 
       if (!teamSnap.exists()) {
