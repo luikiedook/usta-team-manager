@@ -954,6 +954,9 @@
   }
 
   function renderNotFoundView() {
+    const diag = store.notFoundDiag
+      ? `<div style="margin-top:14px;font-size:0.74rem;color:var(--ink-400);font-family:ui-monospace,SFMono-Regular,Menlo,monospace">${esc(store.notFoundDiag)}</div>`
+      : "";
     return `
       <section class="card welcome-card" style="text-align:center">
         <div style="font-size:2.4rem">🎾</div>
@@ -971,6 +974,7 @@
               : ""
           }
         </div>
+        ${diag}
       </section>
     `;
   }

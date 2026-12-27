@@ -16,6 +16,7 @@
       this.viewState = "team"; // "team" | "landing" | "not_found"
       this.activeTeamId = "";
       this.missingTeamId = "";
+      this.notFoundDiag = "";
       this.state = null;
       this.listeners = new Set();
       this.fb = null; // { app, auth, db, teamId, unsubs: [] }
@@ -41,9 +42,12 @@
 
     cleanTeamId(raw) {
       return String(raw || "")
+        .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, "")
+        .replace(/[\u2010-\u2015\u2212]/g, "-")
         .trim()
         .toLowerCase()
         .replace(/[^a-z0-9-_]/g, "-")
+        .replace(/-+/g, "-")
         .replace(/^-+|-+$/g, "")
         .slice(0, 48);
     }
@@ -315,6 +319,7 @@
       this.disconnectFirebase();
       this.activeTeamId = "";
       this.missingTeamId = "";
+      this.notFoundDiag = "";
       this.state = null;
       this.viewState = "landing";
       try {
@@ -1040,10 +1045,21 @@
       const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(config);
       const auth = authMod.getAuth(app);
 
-      // Enable IndexedDB persistentLocalCache + auto-detect long-polling for mobile cellular/VPN/Safari reliability
+      // On iOS/Safari/WebKit, avoid persistentLocalCache IndexedDB lock & false-negative bugs and fetch streams issues.
+      const ua = (global.navigator && global.navigator.userAgent) || "";
+      const isAppleWebKit = /iPhone|iPad|iPod/i.test(ua) || (/Safari/i.test(ua) && !/Chrome|Chromium|Edg|Android/i.test(ua));
       let db;
       try {
-        if (typeof fsMod.initializeFirestore === "function" && typeof fsMod.persistentLocalCache === "function") {
+        if (isAppleWebKit && typeof fsMod.initializeFirestore === "function") {
+          const fsOpts = {
+            experimentalAutoDetectLongPolling: true,
+            useFetchStreams: false
+          };
+          if (typeof fsMod.memoryLocalCache === "function") {
+            fsOpts.localCache = fsMod.memoryLocalCache();
+          }
+          db = fsMod.initializeFirestore(app, fsOpts);
+        } else if (typeof fsMod.initializeFirestore === "function" && typeof fsMod.persistentLocalCache === "function") {
           const cacheCfg =
             typeof fsMod.persistentMultipleTabManager === "function"
               ? fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
@@ -1061,7 +1077,7 @@
         console.warn("Using default Firestore cache:", cacheErr && cacheErr.message ? cacheErr.message : cacheErr);
         try {
           db = typeof fsMod.initializeFirestore === "function"
-            ? fsMod.initializeFirestore(app, { experimentalAutoDetectLongPolling: true })
+            ? fsMod.initializeFirestore(app, { experimentalAutoDetectLongPolling: true, useFetchStreams: false })
             : fsMod.getFirestore(app);
         } catch (_) {
           db = fsMod.getFirestore(app);
@@ -1078,7 +1094,7 @@
         await auth.currentUser.getIdToken().catch(() => {});
       }
 
-      this._fbRuntime = { projectId: config.projectId, app, auth, db, authMod, fsMod, base };
+      this._fbRuntime = { projectId: config.projectId, app, auth, db, appMod, authMod, fsMod, base };
       return this._fbRuntime;
     }
 
@@ -1215,6 +1231,7 @@
 
       const teamRef = fsMod.doc(db, "teams", cleanTeamId);
       let teamSnap;
+      this.notFoundDiag = "";
       try {
         teamSnap = typeof fsMod.getDocFromServer === "function"
           ? await fsMod.getDocFromServer(teamRef)
@@ -1227,7 +1244,59 @@
         await new Promise((r) => setTimeout(r, 800));
         teamSnap = await fsMod.getDoc(teamRef);
       }
-      const curUid = auth.currentUser.uid;
+
+      // Guard against WebKit/SDK false-negative exists() === false by double-checking via Firestore REST API
+      let activeDb = db;
+      let activeTeamRef = teamRef;
+      if (!teamSnap.exists() && !opts.allowCreate && typeof global.fetch === "function") {
+        let restStatus = "skip";
+        try {
+          const idToken = auth.currentUser && typeof auth.currentUser.getIdToken === "function"
+            ? await auth.currentUser.getIdToken(true)
+            : "";
+          if (idToken) {
+            const restUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(config.projectId)}/databases/(default)/documents/teams/${encodeURIComponent(cleanTeamId)}`;
+            const restRes = await global.fetch(restUrl, {
+              headers: { Authorization: `Bearer ${idToken}` }
+            });
+            restStatus = String(restRes.status);
+            if (restRes.status === 200) {
+              // Document DOES exist on server! Re-initialize clean memory+long-polling Firestore fallback.
+              const fbAppName = "courtside-lp-fallback";
+              const existingApps = typeof rt.appMod?.getApps === "function" ? rt.appMod.getApps() : [];
+              let lpApp = existingApps.find((a) => a.name === fbAppName);
+              if (!lpApp && rt.appMod && typeof rt.appMod.initializeApp === "function") {
+                lpApp = rt.appMod.initializeApp(config, fbAppName);
+              }
+              if (lpApp) {
+                const lpAuth = rt.authMod.getAuth(lpApp);
+                if (!lpAuth.currentUser) await rt.authMod.signInAnonymously(lpAuth);
+                const lpOpts = { experimentalForceLongPolling: true, useFetchStreams: false };
+                if (typeof fsMod.memoryLocalCache === "function") lpOpts.localCache = fsMod.memoryLocalCache();
+                try {
+                  activeDb = fsMod.initializeFirestore(lpApp, lpOpts);
+                } catch (_) {
+                  activeDb = fsMod.getFirestore(lpApp);
+                }
+                this.fb.db = activeDb;
+                this.fb.auth = lpAuth;
+                activeTeamRef = fsMod.doc(activeDb, "teams", cleanTeamId);
+                teamSnap = await fsMod.getDoc(activeTeamRef);
+              }
+              if (!teamSnap.exists()) {
+                throw new Error(`Team "${cleanTeamId}" exists on server (HTTP 200), but Firestore real-time channel returned empty. Please open in Safari/Chrome or switch off VPN.`);
+              }
+            } else if (restRes.status !== 404) {
+              throw new Error(`Cloud verification failed (HTTP ${restRes.status}) for "${cleanTeamId}".`);
+            }
+          }
+        } catch (restErr) {
+          if (restStatus !== "404") throw restErr;
+        }
+        this.notFoundDiag = `v35 • id="${cleanTeamId}" (len=${cleanTeamId.length}) • check=${restStatus}`;
+      }
+
+      const curUid = this.fb.auth.currentUser.uid;
 
       if (!teamSnap.exists()) {
         if (!opts.allowCreate) {
@@ -1270,7 +1339,7 @@
       }
 
       // Live listener on team document so PIN hint, team name, and active season sync across devices
-      const teamUnsub = fsMod.onSnapshot(teamRef, (snap) => {
+      const teamUnsub = fsMod.onSnapshot(activeTeamRef, (snap) => {
         if (!snap.exists()) return;
         this.state.team = { ...this.state.team, defaultPinHint: "", ...snap.data(), id: cleanTeamId };
         this.rememberTeam(cleanTeamId, this.state.team.name || cleanTeamId);
@@ -1282,7 +1351,7 @@
       this.fb.unsubs.push(teamUnsub);
 
       // Register member doc so Firestore rules recognize team membership
-      const memberRef = fsMod.doc(db, "teams", cleanTeamId, "members", curUid);
+      const memberRef = fsMod.doc(activeDb, "teams", cleanTeamId, "members", curUid);
       const session = this.getSession(cleanTeamId);
       await fsMod.setDoc(memberRef, {
         uid: curUid,
@@ -1304,7 +1373,7 @@
           }
         };
 
-        const q = fsMod.collection(db, "teams", cleanTeamId, colName);
+        const q = fsMod.collection(activeDb, "teams", cleanTeamId, colName);
         const unsub = fsMod.onSnapshot(q, (snap) => {
           handler(snap);
           done();
