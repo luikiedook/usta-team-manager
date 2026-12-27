@@ -15,7 +15,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="css/styles.css?v=24" />
+  <link rel="stylesheet" href="css/styles.css?v=25" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -44,7 +44,7 @@
             <span class="pill-switch-hint">Change</span>
           </button>
 
-          <a id="headerUstaLink" class="btn-usta-link" href="https://tennislink.usta.com/Leagues/Main/StatsAndStandings.aspx?t=3&amp;par1=DB00BFE599E0E0531584EB0A7948AFAE6D1C&amp;par2=2027&amp;par3=11" target="_blank" rel="noopener noreferrer" title="Open USTA TennisLink Stats &amp; Standings">
+          <a id="headerUstaLink" class="btn-usta-link" href="https://tennislink.usta.com/Leagues/Main/HomePage.aspx" target="_blank" rel="noopener noreferrer" title="Open USTA TennisLink Stats &amp; Standings">
             <span>USTA</span>
             <span aria-hidden="true">↗</span>
           </a>
@@ -95,14 +95,20 @@
     <!-- Main View Container -->
     <main id="mainContent" class="main-content" tabindex="-1"></main>
 
-    <!-- Quiet App Footer (Home Screen Tip + Captain Login out of regular players' way) -->
+    <!-- Quiet App Footer (Home Screen Tip, Text Size, Team Switcher, Captain Login, Club Credit) -->
     <footer id="appFooter" class="app-footer">
       <div class="app-footer-inner">
         <button type="button" id="btnHomeScreenHelp" class="footer-link-btn">📱 Add to Phone Home Screen</button>
         <span class="footer-sep" aria-hidden="true">•</span>
         <button type="button" id="btnTextSizeToggle" class="footer-link-btn">🔍 Larger Text (A+)</button>
         <span class="footer-sep" aria-hidden="true">•</span>
+        <button type="button" id="btnSwitchTeam" class="footer-link-btn">🔁 Switch / Create Team</button>
+        <span class="footer-sep" aria-hidden="true">•</span>
         <button type="button" id="footerCaptainBtn" class="footer-link-btn">🔒 Captain Login</button>
+      </div>
+      <div class="app-footer-credit">
+        Free USTA Team Manager • Built at <strong>Grey Rock Tennis Club</strong> •
+        <a href="https://buymeacoffee.com/luikiedook" target="_blank" rel="noopener noreferrer">☕ Support</a>
       </div>
     </footer>
 
@@ -144,12 +150,12 @@
   <div id="toastRegion" class="toast-region" role="status" aria-live="polite"></div>
 
   <!-- Optional user-provided Firebase config (loaded safely if present) -->
-  <script src="js/firebase-config.js?v=24" onerror="void 0"></script>
-  <script defer src="js/models.js?v=24"></script>
-  <script defer src="js/weather.js?v=24"></script>
-  <script defer src="js/storage.js?v=24"></script>
-  <script defer src="js/tennislink.js?v=24"></script>
-  <script defer src="js/messaging.js?v=24"></script>
-  <script defer src="js/app.js?v=24"></script>
+  <script src="js/firebase-config.js?v=25" onerror="void 0"></script>
+  <script defer src="js/models.js?v=25"></script>
+  <script defer src="js/weather.js?v=25"></script>
+  <script defer src="js/storage.js?v=25"></script>
+  <script defer src="js/tennislink.js?v=25"></script>
+  <script defer src="js/messaging.js?v=25"></script>
+  <script defer src="js/app.js?v=25"></script>
 </body>
 </html>

@@ -2,7 +2,26 @@
   "use strict";
 
   const DEFAULT_USTA_URL =
-    "https://tennislink.usta.com/Leagues/Main/StatsAndStandings.aspx?t=3&par1=DB00BFE599E0E0531584EB0A7948AFAE6D1C&par2=2027&par3=11";
+    "https://tennislink.usta.com/Leagues/Main/HomePage.aspx";
+
+  function generateTeamSlug(teamName) {
+    const base = String(teamName || "usta-team")
+      .toLowerCase()
+      .replace(/['’]/g, "")
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "")
+      .slice(0, 26) || "usta-team";
+    const alphabet = "abcdefghjkmnpqrstuvwxyz23456789";
+    let suffix = "";
+    if (global.crypto && global.crypto.getRandomValues) {
+      const bytes = new Uint8Array(4);
+      global.crypto.getRandomValues(bytes);
+      for (let i = 0; i < 4; i++) suffix += alphabet[bytes[i] % alphabet.length];
+    } else {
+      for (let i = 0; i < 4; i++) suffix += alphabet[Math.floor(Math.random() * alphabet.length)];
+    }
+    return `${base}-${suffix}`;
+  }
 
   const SEASON_PRESETS = {
     winter: { label: "Winter (1 Singles / 4 Doubles)", singlesCount: 1, doublesCount: 4 },
@@ -1027,6 +1046,7 @@
     DEFAULT_USTA_URL,
     SEASON_PRESETS,
     uid,
+    generateTeamSlug,
     getCourtSlots,
     getMatchFormat,
     getTotalSpots,

@@ -1,36 +1,38 @@
 # CourtSide USTA — League Tennis Team Manager
 
-A zero-build-step web app for managing your USTA League tennis team across seasons, importing schedules & rosters from **TennisLink Excel exports**, tracking player availability, setting lineups, recording match scores, and communicating via SMS or copy-paste.
+A zero-build-step, multi-team web app for managing USTA League tennis teams—built at **Grey Rock Tennis Club** (Austin, TX) and free for any USTA team. Import schedules & rosters from **TennisLink Excel exports**, collect 1-tap availability & lineup confirmations, check match-time weather, build lineups, record scorecards, and send SMS or copy-paste team texts.
 
 ## Key Features
+- **Multi-Team Ready (Private Per Team)**:
+  - Built-in **Landing Page & Create-a-Team Wizard** generates an unguessable private team URL (`?team=<slug>`) and isolated Captain PIN for each team
+  - Per-team browser storage + quick **Your Teams** switcher for players on 2+ teams
+  - Uses Firestore **IndexedDB `persistentLocalCache`** to drastically reduce repeat database reads on the free Spark tier
 - **Season-Aware USTA Formats**:
   - **Winter preset**: `1 Singles / 4 Doubles` (9 players)
   - **Spring / Summer / Fall presets**: `2 Singles / 3 Doubles` (8 players)
   - Per-match format overrides supported
-- **TennisLink Excel Import & Manual Editing**:
-  - Upload TennisLink **"Send to Excel"** exports (`.xls` HTML table, `.csv`, `.tsv`) or paste table rows directly
-  - Replacing the roster or schedule clears sample/old rows cleanly
+- **TennisLink Excel Import & Safe Merge**:
+  - Upload TennisLink **"Send to Excel"** exports (`.xls` HTML table, `.csv`, `.tsv`) — including both *Player Roster By Team Report* and *Team Summary* multi-column tables — or paste rows directly
+  - **Merge & Update (Recommended)** preserves saved phone numbers, captain notes, availability, lineups, and scores when re-importing mid-season
   - Automatically handles whole-number NTRP ratings (`3` → `3.0`), extracts Captain/Co-Captain info, auto-detects Home vs. Away, and pulls Opposing Captain names & phone numbers
-  - Displays **30-minute earlier warm-up times** on the Schedule & Availability page (e.g., a `4:00 PM` TennisLink match shows as `3:30 PM` warm-up)
-- **Team Availability Matrix**:
-  - Low-friction player picker (no accounts or passwords for teammates)
-  - Tap **In / Maybe / Out** with optional notes + live spot counts per match
-- **Captain Lineup Builder**:
-  - Multi-device synced **Captain PIN** (stored securely as a non-listable hash in Firestore)
-  - Groups players by availability with NTRP ratings and season matches played
-  - Prevents double-booking across courts + **Auto-Fill Available** balanced by playing time
-  - Supports marking any court(s) as **`DEFAULT`** in both the builder and outgoing lineup texts
+  - Displays **30-minute earlier warm-up times** on the Schedule page (e.g., a `1:00 PM` match shows `12:30 PM` warm-up)
+- **Senior-Friendly Mobile UX**:
+  - Zero-password **"Tap Your Name"** welcome screen, large 1-tap **Yes / Maybe / No** buttons, **1-tap Lineup Spot Confirmation**, **Save & Text Captain** notes, **Apple/Google Maps Directions**, **`.ics` Calendar export**, **match-time weather forecast** (Open-Meteo, $0), and a **Larger Text (`A / A+`)** footer toggle
+- **Captain Lineup Builder & Intelligence**:
+  - Multi-device synced **Captain PIN** (stored as a non-listable hash in Firestore)
+  - Surfaces all **Player Notes** in a summary banner and inline inside court dropdowns
+  - Tracks **USTA Playoff Eligibility (2+ played matches)**, prevents double-booking, supports **Auto-Fill** balanced by playing time, **Match Balls** assignments, and **`DEFAULT`** lines
   - One-click **Copy Lineup** formatted for team group texts or opposing captain exchange
-- **Scores & Results** (editable by all team members):
+- **Scores, Results & Partner Chemistry** (editable by all team members):
   - Court-by-court scorecards supporting Set 1, Set 2, Set 3 / 10-point Match Tiebreaks, Defaults, and Retirements
-  - Auto-calculates Team Record, Individual Courts, Sets W–L, Games W–L (USTA tiebreakers), and individual Player Season W–L leaderboards
+  - Auto-calculates Team Record, Individual Courts, Sets W–L, Games W–L (USTA tiebreakers), **Player Season Records**, and **Doubles Partner Chemistry**
   - One-click **Copy Scorecard** for group chats or TennisLink entry
 - **Captain Messaging Hub** (Free — no paid SMS gateway):
-  - Editable templates for **Whole Team**, **Match Lineup & Subs**, and **Opposing Captain**
+  - Clean, emoji-free templates for **Whole Team**, **Match Lineup & Subs**, and **Opposing Captain** (with optional weather summary & match-ball reminder)
   - One-click **Copy Message**, **Copy Phone Numbers**, and native mobile **`sms:` deep-links**
 - **$0 Hosting Ready**:
   - Runs locally in **Local Demo Mode** (`localStorage`) with zero dependencies
-  - Ready for free **Firebase Spark Plan** (Cloud Firestore + Anonymous Auth + Firebase Hosting + optional Firebase Analytics)
+  - Runs free on **Firebase Spark Plan** (Cloud Firestore + Anonymous Auth + Firebase Hosting)
 
 ---
 

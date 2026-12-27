@@ -29,6 +29,7 @@
   const ui = {
     isLoading: true,
     largeText: Boolean(savedPrefs.largeText),
+    justCreatedTeam: false,
     activeTab: "schedule",
     selectedMatchId: "",
     scoreMatchId: "",
@@ -123,11 +124,18 @@
     }
   }
 
+  function syncSessionFromStore() {
+    ui.session = store.getSession(store.activeTeamId);
+  }
+
   function getShareUrl() {
     const url = new URL(global.location.href);
-    const defaultTeam = store.getDefaultTeamId();
-    const activeTeam = store.state.team.id || defaultTeam;
-    if (activeTeam && activeTeam !== defaultTeam) {
+    url.searchParams.delete("home");
+    const activeTeam =
+      (store.state && store.state.team && store.state.team.id) ||
+      store.activeTeamId ||
+      store.getDefaultTeamId();
+    if (activeTeam && activeTeam !== "demo-team") {
       url.searchParams.set("team", activeTeam);
     } else {
       url.searchParams.delete("team");
@@ -136,14 +144,9 @@
   }
 
   function getUstaPageUrl() {
-    const oldPlaceholder = "https://tennislink.usta.com/Leagues/Main/HomePage.aspx";
     const season = getActiveSeason();
-    const sUrl = season && season.tennisLinkUrl && season.tennisLinkUrl !== oldPlaceholder
-      ? season.tennisLinkUrl
-      : "";
-    const tUrl = store.state.team && store.state.team.tennisLinkUrl && store.state.team.tennisLinkUrl !== oldPlaceholder
-      ? store.state.team.tennisLinkUrl
-      : "";
+    const sUrl = season && season.tennisLinkUrl ? season.tennisLinkUrl : "";
+    const tUrl = store.state && store.state.team && store.state.team.tennisLinkUrl ? store.state.team.tennisLinkUrl : "";
     return sUrl || tUrl || M.DEFAULT_USTA_URL;
   }
 
@@ -192,6 +195,7 @@
   }
 
   function refreshMsgDraft() {
+    if (!store.state || store.viewState !== "team") return;
     ensureSelectedMatches();
     const season = getActiveSeason();
     const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
@@ -465,17 +469,245 @@
     `;
   }
 
+  function openCreateTeamDialog() {
+    openDialog(
+      "Create Your USTA Team",
+      `<p class="section-sub" style="margin:0 0 14px">Set up your own private team space in 30 seconds. Your roster, schedule, and phone numbers stay completely separate from every other team.</p>
+       <form id="createTeamForm" class="form-grid">
+         <div class="form-field full">
+           <label for="ctName">Team Name *</label>
+           <input id="ctName" class="input" maxlength="80" placeholder="e.g., Barton Creek Aces 3.5" required />
+         </div>
+         <div class="form-field full">
+           <label for="ctFacility">Home Facility / Club (optional)</label>
+           <input id="ctFacility" class="input" maxlength="120" placeholder="e.g., South Austin Tennis Center" />
+         </div>
+         <div class="form-field">
+           <label for="ctSeasonName">Season Name *</label>
+           <input id="ctSeasonName" class="input" maxlength="80" value="Spring 2027" required />
+         </div>
+         <div class="form-field">
+           <label for="ctSeasonType">Lineup Format</label>
+           <select id="ctSeasonType" class="select">
+             ${Object.entries(M.SEASON_PRESETS)
+               .map(([k, v]) => `<option value="${k}" ${k === "spring" ? "selected" : ""}>${esc(v.label)}</option>`)
+               .join("")}
+           </select>
+         </div>
+         <div class="form-field">
+           <label for="ctSingles">Singles Courts</label>
+           <input id="ctSingles" class="input" type="number" min="0" max="5" value="2" required />
+         </div>
+         <div class="form-field">
+           <label for="ctDoubles">Doubles Courts</label>
+           <input id="ctDoubles" class="input" type="number" min="0" max="5" value="3" required />
+         </div>
+         <div class="form-field full">
+           <label for="ctFlight">Flight / Division (optional)</label>
+           <input id="ctFlight" class="input" maxlength="100" placeholder="e.g., Adult 40+ 3.5" />
+         </div>
+         <div class="form-field full">
+           <label for="ctTlUrl">USTA TennisLink Page URL (optional — you can add later)</label>
+           <input id="ctTlUrl" class="input" type="url" maxlength="300" placeholder="https://tennislink.usta.com/..." />
+         </div>
+         <div class="form-field full">
+           <label for="ctPin">Create Your Captain PIN (4+ characters) *</label>
+           <input id="ctPin" class="input" type="password" minlength="4" maxlength="32" autocomplete="new-password" placeholder="Only share with your co-captain" required />
+         </div>
+         <div id="ctErr" class="form-field full" style="color:var(--red);font-size:0.84rem;font-weight:700;display:none"></div>
+         <div class="form-field full btn-row" style="justify-content:flex-end">
+           <button type="button" class="btn" data-close-dlg>Cancel</button>
+           <button type="submit" class="btn btn-primary" id="ctSubmitBtn">Create Team &amp; Get Link</button>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const typeSel = body.querySelector("#ctSeasonType");
+        const sIn = body.querySelector("#ctSingles");
+        const dIn = body.querySelector("#ctDoubles");
+        typeSel.addEventListener("change", () => {
+          const preset = M.SEASON_PRESETS[typeSel.value];
+          if (preset && typeSel.value !== "custom") {
+            sIn.value = preset.singlesCount;
+            dIn.value = preset.doublesCount;
+          }
+        });
+        body.querySelector("#createTeamForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const errEl = body.querySelector("#ctErr");
+          const btn = body.querySelector("#ctSubmitBtn");
+          errEl.style.display = "none";
+          btn.disabled = true;
+          btn.textContent = "Creating team...";
+          try {
+            await store.createNewTeam({
+              teamName: body.querySelector("#ctName").value.trim(),
+              homeFacility: body.querySelector("#ctFacility").value.trim(),
+              seasonName: body.querySelector("#ctSeasonName").value.trim(),
+              seasonType: typeSel.value,
+              singlesCount: parseInt(sIn.value, 10) || 0,
+              doublesCount: parseInt(dIn.value, 10) || 0,
+              flight: body.querySelector("#ctFlight").value.trim(),
+              tennisLinkUrl: body.querySelector("#ctTlUrl").value.trim(),
+              captainPin: body.querySelector("#ctPin").value.trim()
+            });
+            syncSessionFromStore();
+            ui.justCreatedTeam = true;
+            ui.skippedWelcome = false;
+            ui.activeTab = "sync";
+            closeDialog();
+            refreshMsgDraft();
+            renderAll();
+            showToast("Team created! Copy your link and import your roster below.");
+          } catch (err) {
+            errEl.textContent = err && err.message ? err.message : String(err);
+            errEl.style.display = "block";
+            btn.disabled = false;
+            btn.textContent = "Create Team & Get Link";
+          }
+        });
+      }
+    );
+  }
+
+  function renderLandingView() {
+    const recent = store.getRecentTeams();
+    const canCloud = store.canUseCloud();
+
+    const recentHtml = recent.length
+      ? `<section class="card" style="margin-bottom:18px">
+          <div class="section-head" style="margin-bottom:12px">
+            <div>
+              <h2 class="section-title">Your Teams</h2>
+              <p class="section-sub">Tap a team you've opened on this device to jump right back in.</p>
+            </div>
+          </div>
+          <div class="recent-teams-list">
+            ${recent
+              .map(
+                (t) => `<div class="recent-team-row">
+                  <button type="button" class="recent-team-btn" data-open-recent-team="${esc(t.id)}">
+                    <div>
+                      <div class="recent-team-name">${esc(t.name || t.id)}</div>
+                      <div class="recent-team-slug">?team=${esc(t.id)}</div>
+                    </div>
+                    <span class="recent-team-arrow" aria-hidden="true">Open →</span>
+                  </button>
+                  <button type="button" class="icon-btn" title="Remove from this list" aria-label="Remove ${esc(t.name || t.id)}" data-forget-recent-team="${esc(t.id)}">✕</button>
+                </div>`
+              )
+              .join("")}
+          </div>
+        </section>`
+      : "";
+
+    return `
+      <section class="card hero-match landing-hero">
+        <div class="hero-eyebrow">
+          <span class="landing-club-pill">🎾 Built at Grey Rock Tennis Club • Free for USTA Teams</span>
+        </div>
+        <h2 class="hero-opponent" style="margin-top:8px">Simple USTA League Team Management</h2>
+        <p style="margin:10px 0 0;color:rgba(255,255,255,0.88);max-width:640px;font-size:0.98rem;line-height:1.5">
+          One-tap player availability, match-time weather, lineup builder, scorecards, and copy-paste team texts—designed for busy captains and non-tech-savvy players alike. No passwords or accounts required for teammates.
+        </p>
+        <div class="btn-row" style="margin-top:18px">
+          ${
+            canCloud
+              ? `<button type="button" class="btn btn-volt" id="btnLandingCreateTeam" style="min-height:48px;padding:10px 20px;font-size:0.98rem">+ Create a New Team (Free)</button>`
+              : ""
+          }
+          <button type="button" class="btn" id="btnLandingDemo" style="min-height:48px;background:rgba(255,255,255,0.14);color:#FFFFFF;border-color:rgba(255,255,255,0.28)">Explore Sample Team</button>
+        </div>
+      </section>
+
+      ${recentHtml}
+
+      <div class="landing-grid">
+        <section class="card" style="margin-top:0">
+          <h2 class="section-title">Open an Existing Team</h2>
+          <p class="section-sub" style="margin:4px 0 12px">Paste the link your captain texted you, or enter your Team ID.</p>
+          <form id="openTeamForm" class="form-grid">
+            <div class="form-field full">
+              <label for="openTeamInput">Team Link or Team ID</label>
+              <input id="openTeamInput" class="input" placeholder="e.g., barton-creek-aces-k8m2 or full URL" required />
+            </div>
+            <div class="form-field full">
+              <button type="submit" class="btn btn-primary" style="width:100%;min-height:46px">Open Team →</button>
+            </div>
+          </form>
+        </section>
+
+        <section class="card" style="margin-top:0">
+          <h2 class="section-title">How It Works</h2>
+          <ul class="landing-feature-list">
+            <li><strong>Private per team:</strong> Each team gets its own unique link and Captain PIN. Player phone numbers stay hidden from non-captains.</li>
+            <li><strong>TennisLink friendly:</strong> Upload your TennisLink <em>Send to Excel</em> roster &amp; schedule files in seconds with safe Merge updates.</li>
+            <li><strong>Senior-friendly mobile UI:</strong> Huge 1-tap Yes/Maybe/No buttons, lineup spot confirmation, Maps directions, and larger text mode.</li>
+          </ul>
+          <div style="margin-top:14px;font-size:0.86rem;color:var(--ink-500)">
+            Enjoying this free tool? <a href="https://buymeacoffee.com/luikiedook" target="_blank" rel="noopener noreferrer" style="color:var(--court-blue);font-weight:700">☕ Buy the creator a coffee</a>
+          </div>
+        </section>
+      </div>
+    `;
+  }
+
+  function renderNotFoundView() {
+    return `
+      <section class="card welcome-card" style="text-align:center">
+        <div style="font-size:2.4rem">🎾</div>
+        <h2 class="welcome-title">Team Not Found</h2>
+        <p class="welcome-sub">
+          We couldn't find a team for <strong>${esc(store.missingTeamId || "that link")}</strong>.<br/>
+          Double-check the link your captain shared, or start a brand-new team below.
+        </p>
+        <div class="btn-row" style="justify-content:center;margin-top:16px">
+          <button type="button" class="btn btn-primary" id="btnNotFoundHome">← Back to Home</button>
+          ${
+            store.canUseCloud()
+              ? `<button type="button" class="btn btn-volt" id="btnNotFoundCreate">+ Create a New Team</button>`
+              : ""
+          }
+        </div>
+      </section>
+    `;
+  }
+
   // ---- Header Render ----
   function renderHeader() {
     const desktopNav = document.getElementById("desktopNav");
     const mobileNav = document.getElementById("mobileNav");
     const appFooter = document.getElementById("appFooter");
+    const idBtn = document.getElementById("playerIdentityBtn");
+    const idLabel = document.getElementById("playerIdentityLabel");
+    const ustaLink = document.getElementById("headerUstaLink");
+    const capBtn = document.getElementById("captainModeBtn");
+    const footerCapBtn = document.getElementById("footerCaptainBtn");
 
-    if (ui.isLoading && !store.state) {
+    if (ui.isLoading) {
       document.getElementById("headerTeamName").textContent = "CourtSide USTA";
-      document.getElementById("headerFlight").textContent = "Loading team...";
+      document.getElementById("headerFlight").textContent = "Loading...";
+      if (idBtn) idBtn.hidden = true;
+      if (ustaLink) ustaLink.hidden = true;
+      if (capBtn) capBtn.hidden = true;
+      if (desktopNav) desktopNav.hidden = true;
+      if (mobileNav) mobileNav.hidden = true;
       return;
     }
+
+    if (store.viewState === "landing" || store.viewState === "not_found" || !store.state) {
+      document.getElementById("headerTeamName").textContent = "CourtSide USTA";
+      document.getElementById("headerFlight").textContent = "Free USTA League Team Manager";
+      if (idBtn) idBtn.hidden = true;
+      if (ustaLink) ustaLink.hidden = true;
+      if (capBtn) capBtn.hidden = true;
+      if (desktopNav) desktopNav.hidden = true;
+      if (mobileNav) mobileNav.hidden = true;
+      if (appFooter) appFooter.hidden = false;
+      if (footerCapBtn) footerCapBtn.hidden = true;
+      return;
+    }
+
     const s = store.state;
     const season = getActiveSeason();
     const isCap = ui.session.isCaptainUnlocked;
@@ -489,30 +721,27 @@
     document.getElementById("headerTeamName").textContent = s.team.name || "CourtSide USTA";
     document.getElementById("headerFlight").textContent = season
       ? `${season.name} • ${season.flight || `${season.singlesCount}S / ${season.doublesCount}D`}`
-      : (ui.isLoading ? "Loading team..." : "USTA League Team");
+      : "USTA League Team";
 
     const mePlayer = s.players.find((p) => p.id === ui.session.currentPlayerId);
-    const idBtn = document.getElementById("playerIdentityBtn");
-    const idLabel = document.getElementById("playerIdentityLabel");
     if (idBtn && idLabel) {
       idBtn.hidden = isWelcome || ui.isLoading;
       idLabel.textContent = mePlayer ? `Hi, ${mePlayer.name.split(" ")[0]}` : "Pick Your Name";
     }
 
-    const ustaLink = document.getElementById("headerUstaLink");
     if (ustaLink) {
+      ustaLink.hidden = false;
       ustaLink.href = getUstaPageUrl();
     }
 
     // Header Captain pill ONLY visible when Captain Mode is actively unlocked;
     // regular players see Captain Login quietly in the page footer.
-    const capBtn = document.getElementById("captainModeBtn");
     if (capBtn) {
       capBtn.hidden = !isCap;
     }
 
-    const footerCapBtn = document.getElementById("footerCaptainBtn");
     if (footerCapBtn) {
+      footerCapBtn.hidden = false;
       footerCapBtn.textContent = isCap ? "🔓 Lock Captain Mode" : "🔒 Captain Login";
     }
 
@@ -1477,7 +1706,24 @@
 
     const matchMapsUrl = M.buildMapsUrl(match.location, match.address);
 
+    const shareUrl = getShareUrl();
+    const justCreatedBannerHtml = ui.justCreatedTeam
+      ? `<div class="just-created-banner">
+          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
+          <div style="font-size:0.88rem;line-height:1.45">
+            1) Copy and save your private team link below &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
+            3) Text your link to teammates!
+          </div>
+          <div class="share-url-box" style="margin-top:10px">
+            <code>${esc(shareUrl)}</code>
+            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+          </div>
+        </div>`
+      : "";
+
     return `
+      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -1772,7 +2018,24 @@
       })
       .join("");
 
+    const shareUrl = getShareUrl();
+    const justCreatedBannerHtml = ui.justCreatedTeam
+      ? `<div class="just-created-banner">
+          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
+          <div style="font-size:0.88rem;line-height:1.45">
+            1) Copy and save your private team link below &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
+            3) Text your link to teammates!
+          </div>
+          <div class="share-url-box" style="margin-top:10px">
+            <code>${esc(shareUrl)}</code>
+            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+          </div>
+        </div>`
+      : "";
+
     return `
+      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -1868,7 +2131,24 @@
       ]
     };
 
+    const shareUrl = getShareUrl();
+    const justCreatedBannerHtml = ui.justCreatedTeam
+      ? `<div class="just-created-banner">
+          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
+          <div style="font-size:0.88rem;line-height:1.45">
+            1) Copy and save your private team link below &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
+            3) Text your link to teammates!
+          </div>
+          <div class="share-url-box" style="margin-top:10px">
+            <code>${esc(shareUrl)}</code>
+            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+          </div>
+        </div>`
+      : "";
+
     return `
+      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -2102,7 +2382,24 @@
       }
     }
 
+    const shareUrl = getShareUrl();
+    const justCreatedBannerHtml = ui.justCreatedTeam
+      ? `<div class="just-created-banner">
+          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
+          <div style="font-size:0.88rem;line-height:1.45">
+            1) Copy and save your private team link below &nbsp;•&nbsp;
+            2) Upload your TennisLink roster &amp; schedule (or add them manually) &nbsp;•&nbsp;
+            3) Text your link to teammates!
+          </div>
+          <div class="share-url-box" style="margin-top:10px">
+            <code>${esc(shareUrl)}</code>
+            <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Team Link</button>
+          </div>
+        </div>`
+      : "";
+
     return `
+      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -2213,9 +2510,14 @@
 
           <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
 
-          <div class="btn-row">
-            <button type="button" class="btn btn-sm" id="btnCopyShareLink2">🔗 Copy Shareable Team Link</button>
+          <div style="font-size:0.82rem;font-weight:700;color:var(--ink-700);margin-bottom:6px">Your Team's Private Share Link</div>
+          <div class="share-url-box">
+            <code>${esc(shareUrl)}</code>
+            <button type="button" class="btn btn-sm btn-primary" id="btnCopyShareLink2">🔗 Copy Link</button>
           </div>
+          <p style="margin:10px 0 0;font-size:0.78rem;color:var(--ink-500)">
+            Community tool offered free as-is — use <strong>Export JSON Backup</strong> under Advanced periodically to keep a personal copy of your season data.
+          </p>
         </section>
       </div>
 
@@ -2769,8 +3071,18 @@
   // ---- Main Render & Event Wiring ----
   function renderMain() {
     const main = document.getElementById("mainContent");
-    if (ui.isLoading || !store.state) {
+    if (ui.isLoading) {
       main.innerHTML = renderLoadingView();
+      return;
+    }
+    if (store.viewState === "landing") {
+      main.innerHTML = renderLandingView();
+      bindMainEvents(main);
+      return;
+    }
+    if (store.viewState === "not_found" || !store.state) {
+      main.innerHTML = renderNotFoundView();
+      bindMainEvents(main);
       return;
     }
     if (shouldShowWelcomeScreen()) {
@@ -2788,6 +3100,86 @@
   }
 
   function bindMainEvents(root) {
+    // Landing Page & Not Found events
+    const createTeamBtn = root.querySelector("#btnLandingCreateTeam") || root.querySelector("#btnNotFoundCreate");
+    if (createTeamBtn) {
+      createTeamBtn.addEventListener("click", () => openCreateTeamDialog());
+    }
+
+    const demoBtn = root.querySelector("#btnLandingDemo");
+    if (demoBtn) {
+      demoBtn.addEventListener("click", async () => {
+        ui.isLoading = true;
+        renderAll();
+        await store.openLocalDemo();
+        syncSessionFromStore();
+        ui.justCreatedTeam = false;
+        ui.skippedWelcome = true;
+        ui.activeTab = "schedule";
+        ui.isLoading = false;
+        refreshMsgDraft();
+        renderAll();
+        showToast("Exploring Sample Team (offline demo — PIN: 1234)");
+      });
+    }
+
+    const notFoundHome = root.querySelector("#btnNotFoundHome");
+    if (notFoundHome) {
+      notFoundHome.addEventListener("click", () => {
+        store.openLanding();
+        renderAll();
+      });
+    }
+
+    const openTeamForm = root.querySelector("#openTeamForm");
+    if (openTeamForm) {
+      openTeamForm.addEventListener("submit", async (e) => {
+        e.preventDefault();
+        const raw = root.querySelector("#openTeamInput").value;
+        const tid = store.extractTeamIdFromInput(raw);
+        if (!tid) {
+          showToast("Enter a valid Team Link or Team ID.");
+          return;
+        }
+        ui.isLoading = true;
+        ui.justCreatedTeam = false;
+        renderAll();
+        const ok = await store.openTeamById(tid, { updateUrl: true });
+        syncSessionFromStore();
+        ui.isLoading = false;
+        if (ok) {
+          ui.activeTab = "schedule";
+          refreshMsgDraft();
+        }
+        renderAll();
+      });
+    }
+
+    root.querySelectorAll("[data-open-recent-team]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const tid = btn.getAttribute("data-open-recent-team");
+        ui.isLoading = true;
+        ui.justCreatedTeam = false;
+        renderAll();
+        const ok = await store.openTeamById(tid, { updateUrl: true });
+        syncSessionFromStore();
+        ui.isLoading = false;
+        if (ok) {
+          ui.activeTab = "schedule";
+          refreshMsgDraft();
+        }
+        renderAll();
+      });
+    });
+
+    root.querySelectorAll("[data-forget-recent-team]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tid = btn.getAttribute("data-forget-recent-team");
+        store.forgetRecentTeam(tid);
+        renderAll();
+      });
+    });
+
     // First-visit full-screen Welcome "Tap Your Name" buttons
     root.querySelectorAll("[data-welcome-pick]").forEach((btn) => {
       btn.addEventListener("click", () => {
@@ -3676,16 +4068,18 @@
           projectId: root.querySelector("#fbProjectId").value.trim(),
           appId: root.querySelector("#fbAppId").value.trim()
         };
-        const teamId = root.querySelector("#fbTeamId").value.trim() || store.getDefaultTeamId();
+        const teamId = store.cleanTeamId(root.querySelector("#fbTeamId").value.trim()) || store.getDefaultTeamId() || "my-usta-team";
         if (!cfg.apiKey || !cfg.projectId) {
           showToast("Please enter at least your Firebase apiKey and projectId.");
           return;
         }
         store.saveFirebaseConfig(cfg);
+        store.activeTeamId = teamId;
         ui.session.teamCode = teamId;
         store.saveSession(ui.session);
         try {
-          await store.connectFirebase(cfg, teamId);
+          await store.connectFirebase(cfg, teamId, { allowCreate: true });
+          syncSessionFromStore();
           showToast("Connected to Firebase Firestore Live!");
         } catch (err) {
           showToast(`Firebase connection error: ${err.message}`);
@@ -3882,6 +4276,15 @@
     const footerCapBtn = document.getElementById("footerCaptainBtn");
     if (footerCapBtn) footerCapBtn.addEventListener("click", handleCaptainToggle);
 
+    const switchTeamBtn = document.getElementById("btnSwitchTeam");
+    if (switchTeamBtn) {
+      switchTeamBtn.addEventListener("click", () => {
+        ui.justCreatedTeam = false;
+        store.openLanding();
+        renderAll();
+      });
+    }
+
     const homeHelpBtn = document.getElementById("btnHomeScreenHelp");
     if (homeHelpBtn) homeHelpBtn.addEventListener("click", () => openHomeScreenHelpDialog());
 
@@ -3908,6 +4311,7 @@
       if (!ui.isLoading) renderAll();
     });
     await store.init();
+    syncSessionFromStore();
     ui.isLoading = false;
     refreshMsgDraft();
     renderAll();

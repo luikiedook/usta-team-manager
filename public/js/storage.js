@@ -1,17 +1,25 @@
 (function (global) {
   "use strict";
 
-  const LOCAL_DATA_KEY = "courtside_usta_state_v1";
-  const LOCAL_SESSION_KEY = "courtside_usta_session_v1";
+  const LEGACY_DATA_KEY = "courtside_usta_state_v1";
+  const LEGACY_SESSION_KEY = "courtside_usta_session_v1";
+  const DATA_KEY_PREFIX = "courtside_usta_state_v2:";
+  const SESSION_KEY_PREFIX = "courtside_usta_session_v2:";
+  const RECENT_TEAMS_KEY = "courtside_usta_recent_teams_v1";
+  const LAST_TEAM_KEY = "courtside_usta_last_team_v1";
   const LOCAL_FB_CFG_KEY = "courtside_usta_firebase_cfg_v1";
   const FIREBASE_SDK_VER = "11.6.0";
 
   class CourtSideStore {
     constructor() {
       this.mode = "local"; // "local" | "firebase"
+      this.viewState = "team"; // "team" | "landing" | "not_found"
+      this.activeTeamId = "";
+      this.missingTeamId = "";
       this.state = null;
       this.listeners = new Set();
       this.fb = null; // { app, auth, db, teamId, unsubs: [] }
+      this._fbRuntime = null;
       this.firebaseError = null;
       this._memberSyncPromise = Promise.resolve();
     }
@@ -31,30 +39,170 @@
       });
     }
 
-    getDefaultTeamId() {
-      const cfg = this.getSavedFirebaseConfig();
-      if (cfg && cfg.defaultTeamId) return String(cfg.defaultTeamId).trim();
-      if (cfg && cfg.projectId) return String(cfg.projectId).trim();
-      return "demo-team";
+    cleanTeamId(raw) {
+      return String(raw || "")
+        .trim()
+        .toLowerCase()
+        .replace(/[^a-z0-9-_]/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 48);
     }
 
-    getSession() {
+    extractTeamIdFromInput(input) {
+      const trimmed = String(input || "").trim();
+      if (!trimmed) return "";
+      const m = trimmed.match(/[?&]team=([^&#\s]+)/i);
+      if (m && m[1]) {
+        try {
+          return this.cleanTeamId(decodeURIComponent(m[1]));
+        } catch (_) {
+          return this.cleanTeamId(m[1]);
+        }
+      }
       try {
-        const raw = localStorage.getItem(LOCAL_SESSION_KEY);
-        if (raw) return JSON.parse(raw);
+        if (/^https?:\/\//i.test(trimmed)) {
+          const url = new URL(trimmed);
+          const t = url.searchParams.get("team");
+          if (t) return this.cleanTeamId(t);
+        }
       } catch (_) {}
-      return { currentPlayerId: "", isCaptainUnlocked: false, teamCode: this.getDefaultTeamId() };
+      return this.cleanTeamId(trimmed);
+    }
+
+    getDefaultTeamId() {
+      const cfg = this.getSavedFirebaseConfig();
+      if (cfg && cfg.defaultTeamId) return this.cleanTeamId(cfg.defaultTeamId);
+      return "";
+    }
+
+    canUseCloud() {
+      const fbCfg = this.getSavedFirebaseConfig();
+      return Boolean(fbCfg && /^https?:$/i.test(global.location.protocol));
+    }
+
+    _dataKey(teamId) {
+      return `${DATA_KEY_PREFIX}${this.cleanTeamId(teamId) || "demo-team"}`;
+    }
+
+    _sessionKey(teamId) {
+      return `${SESSION_KEY_PREFIX}${this.cleanTeamId(teamId) || "demo-team"}`;
+    }
+
+    getLastTeamId() {
+      try {
+        return this.cleanTeamId(localStorage.getItem(LAST_TEAM_KEY) || "");
+      } catch (_) {
+        return "";
+      }
+    }
+
+    setLastTeamId(teamId) {
+      const clean = this.cleanTeamId(teamId);
+      try {
+        if (clean) localStorage.setItem(LAST_TEAM_KEY, clean);
+        else localStorage.removeItem(LAST_TEAM_KEY);
+      } catch (_) {}
+    }
+
+    getRecentTeams() {
+      try {
+        const raw = localStorage.getItem(RECENT_TEAMS_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed.filter((x) => x && x.id) : [];
+      } catch (_) {
+        return [];
+      }
+    }
+
+    rememberTeam(teamId, teamName) {
+      const id = this.cleanTeamId(teamId);
+      if (!id || id === "demo-team") return;
+      const name = String(teamName || id).trim().slice(0, 80);
+      const list = this.getRecentTeams().filter((x) => x.id !== id);
+      list.unshift({ id, name, lastOpenedAt: Date.now() });
+      try {
+        localStorage.setItem(RECENT_TEAMS_KEY, JSON.stringify(list.slice(0, 12)));
+      } catch (_) {}
+      this.setLastTeamId(id);
+    }
+
+    forgetRecentTeam(teamId) {
+      const id = this.cleanTeamId(teamId);
+      const list = this.getRecentTeams().filter((x) => x.id !== id);
+      try {
+        localStorage.setItem(RECENT_TEAMS_KEY, JSON.stringify(list));
+      } catch (_) {}
+      if (this.getLastTeamId() === id) {
+        this.setLastTeamId(list[0] ? list[0].id : "");
+      }
+    }
+
+    migrateLegacyStorage() {
+      try {
+        const legacySessRaw = localStorage.getItem(LEGACY_SESSION_KEY);
+        const legacyDataRaw = localStorage.getItem(LEGACY_DATA_KEY);
+        if (!legacySessRaw && !legacyDataRaw) return;
+
+        let legacySess = null;
+        let legacyData = null;
+        try { if (legacySessRaw) legacySess = JSON.parse(legacySessRaw); } catch (_) {}
+        try { if (legacyDataRaw) legacyData = JSON.parse(legacyDataRaw); } catch (_) {}
+
+        const fbCfg = this.getSavedFirebaseConfig();
+        const inferredId = this.cleanTeamId(
+          (legacySess && legacySess.teamCode) ||
+          (legacyData && legacyData.team && legacyData.team.id) ||
+          (fbCfg && fbCfg.projectId) ||
+          ""
+        );
+
+        if (inferredId && inferredId !== "demo-team") {
+          if (legacySess && !localStorage.getItem(this._sessionKey(inferredId))) {
+            localStorage.setItem(this._sessionKey(inferredId), JSON.stringify({ ...legacySess, teamCode: inferredId }));
+          }
+          if (legacyData && !localStorage.getItem(this._dataKey(inferredId))) {
+            localStorage.setItem(this._dataKey(inferredId), JSON.stringify(legacyData));
+          }
+          if (!this.getLastTeamId()) {
+            this.rememberTeam(inferredId, (legacyData && legacyData.team && legacyData.team.name) || inferredId);
+          }
+        }
+        localStorage.removeItem(LEGACY_SESSION_KEY);
+        localStorage.removeItem(LEGACY_DATA_KEY);
+      } catch (_) {}
+    }
+
+    getSession(teamId) {
+      const id = this.cleanTeamId(teamId || this.activeTeamId || this.getDefaultTeamId() || "demo-team");
+      try {
+        const raw = localStorage.getItem(this._sessionKey(id));
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          return {
+            currentPlayerId: parsed.currentPlayerId || "",
+            isCaptainUnlocked: Boolean(parsed.isCaptainUnlocked),
+            teamCode: id
+          };
+        }
+      } catch (_) {}
+      return { currentPlayerId: "", isCaptainUnlocked: false, teamCode: id };
     }
 
     saveSession(session) {
+      const id = this.cleanTeamId((session && session.teamCode) || this.activeTeamId || this.getDefaultTeamId() || "demo-team");
+      const cleanSession = {
+        currentPlayerId: String((session && session.currentPlayerId) || ""),
+        isCaptainUnlocked: Boolean(session && session.isCaptainUnlocked),
+        teamCode: id
+      };
       try {
-        localStorage.setItem(LOCAL_SESSION_KEY, JSON.stringify(session));
+        localStorage.setItem(this._sessionKey(id), JSON.stringify(cleanSession));
       } catch (_) {}
-      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
+      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser && this.fb.teamId === id) {
         const uid = this.fb.auth.currentUser.uid;
         const p = this._fbSetDoc(["teams", this.fb.teamId, "members", uid], {
           uid,
-          playerId: String(session.currentPlayerId || "").slice(0, 64),
+          playerId: cleanSession.currentPlayerId.slice(0, 64),
           joinedAt: this.fb.serverTimestamp()
         }).catch((err) => {
           console.warn("Could not sync member playerId:", err && err.message ? err.message : err);
@@ -88,9 +236,10 @@
       localStorage.setItem(LOCAL_FB_CFG_KEY, JSON.stringify(cfg));
     }
 
-    hasLocalCache() {
+    hasLocalCache(teamId) {
+      const id = this.cleanTeamId(teamId || this.activeTeamId || "demo-team");
       try {
-        const raw = localStorage.getItem(LOCAL_DATA_KEY);
+        const raw = localStorage.getItem(this._dataKey(id));
         if (!raw) return false;
         const parsed = JSON.parse(raw);
         return Boolean(parsed && parsed.team && Array.isArray(parsed.seasons));
@@ -118,71 +267,164 @@
     }
 
     async init() {
+      this.migrateLegacyStorage();
       const defaultTeamId = this.getDefaultTeamId();
-      // Check optional URL ?team=<code>
       const urlParams = new URLSearchParams(global.location.search);
-      const urlTeam = urlParams.get("team");
-      const session = this.getSession();
-      if (urlTeam && urlTeam.trim()) {
-        session.teamCode = urlTeam.trim();
-        this.saveSession(session);
-      } else if (!session.teamCode || (session.teamCode === "demo-team" && defaultTeamId !== "demo-team")) {
-        session.teamCode = defaultTeamId;
-        this.saveSession(session);
+      const forceHome = urlParams.get("home") === "1";
+      const urlTeam = this.cleanTeamId(urlParams.get("team") || "");
+      const canTryFirebase = this.canUseCloud();
+
+      if (canTryFirebase && forceHome) {
+        this.disconnectFirebase();
+        this.activeTeamId = "";
+        this.missingTeamId = "";
+        this.state = null;
+        this.viewState = "landing";
+        this.notify();
+        return null;
       }
 
-      const fbCfg = this.getSavedFirebaseConfig();
-      const canTryFirebase = Boolean(fbCfg && /^https?:$/i.test(global.location.protocol));
-      const hadCache = this.hasLocalCache();
+      const targetTeamId = urlTeam || defaultTeamId || (canTryFirebase ? this.getLastTeamId() : "demo-team");
 
-      if (hadCache) {
-        await this.loadLocalState();
-      } else if (canTryFirebase) {
-        // New device with Firebase configured: keep state empty while cloud loads (avoid flashing demo names)
-        this.state = this.createEmptyState(session.teamCode || defaultTeamId);
-      } else {
-        await this.loadLocalState();
+      if (canTryFirebase && !targetTeamId) {
+        this.disconnectFirebase();
+        this.activeTeamId = "";
+        this.missingTeamId = "";
+        this.state = null;
+        this.viewState = "landing";
+        this.notify();
+        return null;
       }
 
-      // If Firebase config is present and we're served over http(s), try connecting
       if (canTryFirebase) {
-        try {
-          await this.connectFirebase(fbCfg, session.teamCode || defaultTeamId);
-        } catch (err) {
-          console.warn("Firebase connection failed; staying in Local Demo Mode:", err);
-          this.firebaseError = err && err.message ? err.message : String(err);
-          this.mode = "local";
-          if (!hadCache) {
-            await this.loadLocalState();
-          }
-        }
+        await this.openTeamById(targetTeamId, { updateUrl: Boolean(urlTeam) });
+        return this.state;
       }
 
+      // Offline / file:// without Firebase config: Local Demo Mode
+      this.activeTeamId = "demo-team";
+      this.viewState = "team";
+      await this.loadLocalState("demo-team");
       this.notify();
       return this.state;
     }
 
-    async loadLocalState() {
+    openLanding() {
+      this.disconnectFirebase();
+      this.activeTeamId = "";
+      this.missingTeamId = "";
+      this.state = null;
+      this.viewState = "landing";
+      try {
+        const url = new URL(global.location.href);
+        url.searchParams.delete("team");
+        url.searchParams.set("home", "1");
+        global.history.replaceState({}, "", url.toString());
+      } catch (_) {}
+      this.notify();
+    }
+
+    async openLocalDemo() {
+      this.disconnectFirebase();
+      this.activeTeamId = "demo-team";
+      this.missingTeamId = "";
+      this.mode = "local";
+      this.viewState = "team";
+      await this.loadLocalState("demo-team");
+      try {
+        const url = new URL(global.location.href);
+        url.searchParams.delete("home");
+        url.searchParams.delete("team");
+        global.history.replaceState({}, "", url.toString());
+      } catch (_) {}
+      this.notify();
+      return this.state;
+    }
+
+    async openTeamById(teamId, options) {
+      const opts = options || {};
+      const cleanId = this.cleanTeamId(teamId);
+      if (!cleanId) {
+        this.openLanding();
+        return false;
+      }
+
+      const fbCfg = this.getSavedFirebaseConfig();
+      const canTryFirebase = this.canUseCloud();
+      this.activeTeamId = cleanId;
+      this.missingTeamId = "";
+
+      const hadCache = this.hasLocalCache(cleanId);
+      if (hadCache) {
+        await this.loadLocalState(cleanId);
+      } else if (canTryFirebase) {
+        this.state = this.createEmptyState(cleanId);
+      } else {
+        await this.loadLocalState(cleanId);
+      }
+
+      if (canTryFirebase) {
+        try {
+          const found = await this.connectFirebase(fbCfg, cleanId, { allowCreate: Boolean(opts.allowCreate) });
+          if (!found) {
+            this.viewState = "not_found";
+            this.missingTeamId = cleanId;
+            this.state = null;
+            this.notify();
+            return false;
+          }
+          this.viewState = "team";
+          if (opts.updateUrl !== false) {
+            try {
+              const url = new URL(global.location.href);
+              url.searchParams.delete("home");
+              url.searchParams.set("team", cleanId);
+              global.history.replaceState({}, "", url.toString());
+            } catch (_) {}
+          }
+          this.notify();
+          return true;
+        } catch (err) {
+          console.warn("Firebase connection failed:", err);
+          this.firebaseError = err && err.message ? err.message : String(err);
+          this.mode = "local";
+          if (!hadCache) {
+            this.viewState = "not_found";
+            this.missingTeamId = cleanId;
+            this.state = null;
+            this.notify();
+            return false;
+          }
+        }
+      }
+
+      this.viewState = "team";
+      this.notify();
+      return true;
+    }
+
+    async loadLocalState(teamId) {
+      const id = this.cleanTeamId(teamId || this.activeTeamId || "demo-team");
       let loaded = null;
       try {
-        const raw = localStorage.getItem(LOCAL_DATA_KEY);
+        const raw = localStorage.getItem(this._dataKey(id));
         if (raw) loaded = JSON.parse(raw);
       } catch (_) {}
 
       if (!loaded || !loaded.team || !Array.isArray(loaded.seasons)) {
         loaded = global.CourtSideModels.createDemoData();
+        loaded.team.id = id;
       }
       if (!loaded.team.captainPinHash) {
         loaded.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
       }
-      const oldPlaceholder = "https://tennislink.usta.com/Leagues/Main/HomePage.aspx";
       const defaultUstaUrl = global.CourtSideModels.DEFAULT_USTA_URL;
-      if (!loaded.team.tennisLinkUrl || loaded.team.tennisLinkUrl === oldPlaceholder) {
+      if (!loaded.team.tennisLinkUrl) {
         loaded.team.tennisLinkUrl = defaultUstaUrl;
       }
       if (Array.isArray(loaded.seasons)) {
         loaded.seasons.forEach((s) => {
-          if (!s.tennisLinkUrl || s.tennisLinkUrl === oldPlaceholder) {
+          if (!s.tennisLinkUrl) {
             s.tennisLinkUrl = defaultUstaUrl;
           }
         });
@@ -192,8 +434,10 @@
     }
 
     persistLocal() {
+      if (!this.state || !this.state.team) return;
+      const id = this.cleanTeamId(this.activeTeamId || this.state.team.id || "demo-team");
       try {
-        localStorage.setItem(LOCAL_DATA_KEY, JSON.stringify(this.state));
+        localStorage.setItem(this._dataKey(id), JSON.stringify(this.state));
       } catch (err) {
         console.warn("localStorage save failed:", err);
       }
@@ -201,6 +445,7 @@
 
     async resetDemoData() {
       const demo = global.CourtSideModels.createDemoData();
+      demo.team.id = this.activeTeamId || "demo-team";
       demo.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
       this.state = demo;
       this.persistLocal();
@@ -741,9 +986,16 @@
       }
     }
 
-    // ---- Firebase Spark Modular SDK Integration ----
+    // ---- Firebase Spark Modular SDK Integration (with IndexedDB persistentLocalCache) ----
 
-    async connectFirebase(config, teamId) {
+    async _ensureFirebaseRuntime(config) {
+      if (this._fbRuntime && this._fbRuntime.projectId === config.projectId) {
+        const { auth, authMod } = this._fbRuntime;
+        if (typeof auth.authStateReady === "function") await auth.authStateReady();
+        if (!auth.currentUser) await authMod.signInAnonymously(auth);
+        return this._fbRuntime;
+      }
+
       const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}`;
       const [appMod, authMod, fsMod] = await Promise.all([
         import(`${base}/firebase-app.js`),
@@ -753,7 +1005,23 @@
 
       const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(config);
       const auth = authMod.getAuth(app);
-      const db = fsMod.getFirestore(app);
+
+      // Enable IndexedDB persistentLocalCache so returning phones only incur Firestore reads for changed docs
+      let db;
+      try {
+        if (typeof fsMod.initializeFirestore === "function" && typeof fsMod.persistentLocalCache === "function") {
+          const cacheCfg =
+            typeof fsMod.persistentMultipleTabManager === "function"
+              ? fsMod.persistentLocalCache({ tabManager: fsMod.persistentMultipleTabManager() })
+              : fsMod.persistentLocalCache();
+          db = fsMod.initializeFirestore(app, { localCache: cacheCfg });
+        } else {
+          db = fsMod.getFirestore(app);
+        }
+      } catch (cacheErr) {
+        console.warn("Using default Firestore cache:", cacheErr && cacheErr.message ? cacheErr.message : cacheErr);
+        db = fsMod.getFirestore(app);
+      }
 
       if (typeof auth.authStateReady === "function") {
         await auth.authStateReady();
@@ -762,11 +1030,110 @@
         await authMod.signInAnonymously(auth);
       }
 
-      const cleanTeamId = String(teamId || "my-usta-team")
-        .toLowerCase()
-        .replace(/[^a-z0-9-_]/g, "-")
-        .slice(0, 48) || "my-usta-team";
+      this._fbRuntime = { projectId: config.projectId, app, auth, db, authMod, fsMod, base };
+      return this._fbRuntime;
+    }
 
+    async createNewTeam({ teamName, homeFacility, seasonName, seasonType, singlesCount, doublesCount, flight, tennisLinkUrl, captainPin }) {
+      const fbCfg = this.getSavedFirebaseConfig();
+      if (!fbCfg || !this.canUseCloud()) {
+        throw new Error("Cloud hosting is not configured in this environment.");
+      }
+      const cleanName = String(teamName || "").trim().slice(0, 80);
+      if (!cleanName) throw new Error("Please enter your team name.");
+      const cleanPin = String(captainPin || "").trim();
+      if (cleanPin.length < 4) throw new Error("Captain PIN must be at least 4 characters.");
+
+      const rt = await this._ensureFirebaseRuntime(fbCfg);
+      const { db, fsMod, auth } = rt;
+      const curUid = auth.currentUser.uid;
+      const M = global.CourtSideModels;
+
+      // Pick a unique, unguessable team slug
+      let teamId = "";
+      for (let attempt = 0; attempt < 5; attempt++) {
+        const candidate = M.generateTeamSlug(cleanName);
+        const snap = await fsMod.getDoc(fsMod.doc(db, "teams", candidate));
+        if (!snap.exists()) {
+          teamId = candidate;
+          break;
+        }
+      }
+      if (!teamId) throw new Error("Could not allocate a unique team link — please try again.");
+
+      const pinHash = await M.hashPin(cleanPin);
+      const seasonId = M.uid("season");
+      const cleanUrl = String(tennisLinkUrl || "").trim();
+      const validUrl = /^https?:\/\//i.test(cleanUrl) ? cleanUrl.slice(0, 300) : "";
+
+      const seasonObj = {
+        id: seasonId,
+        name: String(seasonName || "Spring 2027").trim().slice(0, 80),
+        seasonType: ["winter", "spring", "summer", "fall", "custom"].includes(seasonType) ? seasonType : "spring",
+        singlesCount: Math.max(0, Math.min(6, Number(singlesCount) || 0)),
+        doublesCount: Math.max(0, Math.min(6, Number(doublesCount) || 0)),
+        teamNumber: "",
+        flight: String(flight || "").trim().slice(0, 100),
+        tennisLinkUrl: validUrl
+      };
+
+      const teamRef = fsMod.doc(db, "teams", teamId);
+      await fsMod.setDoc(teamRef, {
+        name: cleanName,
+        homeFacility: String(homeFacility || "").trim().slice(0, 120),
+        activeSeasonId: seasonId,
+        tennisLinkUrl: validUrl,
+        ownerUid: curUid,
+        captainUids: [curUid],
+        defaultPinHint: "",
+        pinSynced: true,
+        updatedAt: fsMod.serverTimestamp()
+      });
+
+      await Promise.all([
+        fsMod.setDoc(fsMod.doc(db, "teams", teamId, "captain_pins", pinHash), {
+          active: true,
+          updatedAt: fsMod.serverTimestamp()
+        }),
+        fsMod.setDoc(fsMod.doc(db, "teams", teamId, "captain_devices", curUid), {
+          uid: curUid,
+          pinHash,
+          grantedAt: fsMod.serverTimestamp()
+        }),
+        fsMod.setDoc(fsMod.doc(db, "teams", teamId, "members", curUid), {
+          uid: curUid,
+          playerId: "",
+          joinedAt: fsMod.serverTimestamp()
+        }),
+        fsMod.setDoc(fsMod.doc(db, "teams", teamId, "seasons", seasonId), {
+          name: seasonObj.name,
+          seasonType: seasonObj.seasonType,
+          singlesCount: seasonObj.singlesCount,
+          doublesCount: seasonObj.doublesCount,
+          teamNumber: seasonObj.teamNumber,
+          flight: seasonObj.flight,
+          tennisLinkUrl: seasonObj.tennisLinkUrl,
+          createdAt: fsMod.serverTimestamp()
+        })
+      ]);
+
+      // Pre-save captain session for this new team before connecting
+      this.activeTeamId = teamId;
+      this.saveSession({ currentPlayerId: "", isCaptainUnlocked: true, teamCode: teamId });
+      this.rememberTeam(teamId, cleanName);
+
+      // Connect live listeners to the brand-new team
+      await this.openTeamById(teamId, { updateUrl: true });
+      this.logAnalyticsEvent("team_created", { season_type: seasonObj.seasonType });
+      return { teamId };
+    }
+
+    async connectFirebase(config, teamId, options) {
+      const opts = options || {};
+      const rt = await this._ensureFirebaseRuntime(config);
+      const { app, auth, db, fsMod, base } = rt;
+
+      const cleanTeamId = this.cleanTeamId(teamId) || "my-usta-team";
       this.disconnectFirebase();
 
       this.fb = {
@@ -802,9 +1169,14 @@
       const curUid = auth.currentUser.uid;
 
       if (!teamSnap.exists()) {
-        // Bootstrap brand-new team in Firestore with starter template if state is empty
+        if (!opts.allowCreate) {
+          this.disconnectFirebase();
+          return false;
+        }
+        // Explicit bootstrap when connecting a brand-new self-hosted team
         if (!this.state || !this.state.seasons || !this.state.seasons.length) {
           this.state = global.CourtSideModels.createDemoData();
+          this.state.team.id = cleanTeamId;
           this.state.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
         }
         await this._fbPushEntireLocalStateToCloud();
@@ -816,6 +1188,7 @@
           ...cloudTeam,
           id: cleanTeamId
         };
+        this.rememberTeam(cleanTeamId, this.state.team.name || cleanTeamId);
         // One-time migration: if owner/captain already customized PIN locally before PIN sync existed, push it to cloud
         const isExistingCap =
           cloudTeam.ownerUid === curUid ||
@@ -839,6 +1212,7 @@
       const teamUnsub = fsMod.onSnapshot(teamRef, (snap) => {
         if (!snap.exists()) return;
         this.state.team = { ...this.state.team, defaultPinHint: "", ...snap.data(), id: cleanTeamId };
+        this.rememberTeam(cleanTeamId, this.state.team.name || cleanTeamId);
         this.persistLocal();
         this.notify();
       }, (err) => {
@@ -848,7 +1222,7 @@
 
       // Register member doc so Firestore rules recognize team membership
       const memberRef = fsMod.doc(db, "teams", cleanTeamId, "members", curUid);
-      const session = this.getSession();
+      const session = this.getSession(cleanTeamId);
       await fsMod.setDoc(memberRef, {
         uid: curUid,
         playerId: session.currentPlayerId || "",
@@ -939,6 +1313,7 @@
       this.firebaseError = null;
       this.persistLocal();
       this.notify();
+      return true;
     }
 
     _fbAttachCaptainContactListeners() {
