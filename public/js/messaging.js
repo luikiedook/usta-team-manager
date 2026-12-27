@@ -203,9 +203,17 @@
       }
 
       if (templateId === "confirm" && match) {
+        const defaultExcludedIds = [];
+        lineupPlayers.forEach((p) => {
+          const av = availability ? availability[`${match.id}_${p.id}`] : null;
+          if (av && av.confirmed === true) {
+            defaultExcludedIds.push(p.id);
+          }
+        });
         return {
           title: "Lineup Confirmation Check",
           recipients: lineupPlayers,
+          defaultExcludedIds,
           body: `Confirming lineup for ${M.formatMatchDate(match.date)} (${M.formatWarmupTime12h(match.time)} warm-up / ${M.formatTime12h(match.time)} match) vs ${match.opponent} at ${match.location || "TBD"}. Reply to confirm.`
         };
       }
@@ -312,6 +320,32 @@
     };
   }
 
+  /**
+   * Expands optional placeholders in a captain's saved custom template for the selected match.
+   */
+  function renderCustomTemplateBody(rawBody, { match, team, season, shareUrl, weatherSummary }) {
+    const M = global.CourtSideModels;
+    const body = String(rawBody || "");
+    const oppFirst = match && match.opposingCaptainName ? match.opposingCaptainName.split(" ")[0] : "Captain";
+    const tokens = {
+      "{date}": match ? M.formatMatchDate(match.date) : "TBD",
+      "{time}": match ? M.formatTime12h(match.time) : "TBD",
+      "{warmup}": match ? M.formatWarmupTime12h(match.time) : "TBD",
+      "{opponent}": (match && match.opponent) || "Opponent",
+      "{location}": (match && match.location) || (team && team.homeFacility) || "TBD",
+      "{address}": (match && match.address) || "",
+      "{opp_captain}": oppFirst,
+      "{balls}": (match && match.ballsAssignedTo) || "TBD",
+      "{weather}": weatherSummary || "",
+      "{season}": (season && season.name) || "",
+      "{link}": shareUrl || ""
+    };
+    return body.replace(/\{[a-z_]+\}/gi, (tok) => {
+      const key = tok.toLowerCase();
+      return Object.prototype.hasOwnProperty.call(tokens, key) ? tokens[key] : tok;
+    });
+  }
+
   async function copyToClipboard(text) {
     if (navigator.clipboard && navigator.clipboard.writeText) {
       await navigator.clipboard.writeText(text);
@@ -333,6 +367,7 @@
     formatLineupText,
     buildSmsUri,
     buildTemplate,
+    renderCustomTemplateBody,
     copyToClipboard
   };
 })(window);

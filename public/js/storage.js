@@ -262,7 +262,8 @@
         seasons: [],
         players: [],
         matches: [],
-        availability: {}
+        availability: {},
+        messageTemplates: []
       };
     }
 
@@ -428,6 +429,9 @@
       const defaultUstaUrl = global.CourtSideModels.DEFAULT_USTA_URL;
       if (!loaded.team.tennisLinkUrl) {
         loaded.team.tennisLinkUrl = defaultUstaUrl;
+      }
+      if (!Array.isArray(loaded.messageTemplates)) {
+        loaded.messageTemplates = [];
       }
       this.state = loaded;
       this.persistLocal();
@@ -1350,6 +1354,77 @@
         this.persistLocal();
         this.notify();
       });
+      attachCap("message_templates", (snap) => {
+        const items = [];
+        snap.forEach((d) => items.push({ id: d.id, ...d.data() }));
+        items.sort((a, b) => String(a.title || "").localeCompare(String(b.title || "")));
+        this.state.messageTemplates = items;
+        this.persistLocal();
+        this.notify();
+      });
+    }
+
+    async upsertMessageTemplate(tpl) {
+      if (!this.state) return;
+      if (!Array.isArray(this.state.messageTemplates)) this.state.messageTemplates = [];
+      const clean = {
+        id: tpl.id || global.CourtSideModels.uid("tpl"),
+        title: String(tpl.title || "").trim().slice(0, 60),
+        audience: ["team", "players", "opposing", "all"].includes(tpl.audience) ? tpl.audience : "all",
+        body: String(tpl.body || "").trim().slice(0, 1500),
+        updatedAt: new Date().toISOString()
+      };
+      if (!clean.title || !clean.body) {
+        throw new Error("Template needs both a title and message text.");
+      }
+      const prev = this.state.messageTemplates.slice();
+      const idx = this.state.messageTemplates.findIndex((t) => t.id === clean.id);
+      if (idx >= 0) this.state.messageTemplates[idx] = clean;
+      else this.state.messageTemplates.push(clean);
+      this.state.messageTemplates.sort((a, b) => a.title.localeCompare(b.title));
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase" && this.fb) {
+        try {
+          await this._fbWriteMessageTemplate(clean);
+        } catch (err) {
+          this.state.messageTemplates = prev;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
+      }
+      return clean;
+    }
+
+    async deleteMessageTemplate(tplId) {
+      if (!this.state || !Array.isArray(this.state.messageTemplates)) return;
+      const prev = this.state.messageTemplates.slice();
+      this.state.messageTemplates = this.state.messageTemplates.filter((t) => t.id !== tplId);
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase" && this.fb) {
+        try {
+          await this._fbDeleteDoc(["teams", this.fb.teamId, "message_templates", tplId]);
+        } catch (err) {
+          this.state.messageTemplates = prev;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
+      }
+    }
+
+    async _fbWriteMessageTemplate(t) {
+      if (!t) return;
+      await this._fbSetDoc(["teams", this.fb.teamId, "message_templates", t.id], {
+        title: String(t.title || "").slice(0, 60),
+        audience: ["team", "players", "opposing", "all"].includes(t.audience) ? t.audience : "all",
+        body: String(t.body || "").slice(0, 1500),
+        updatedAt: this.fb.serverTimestamp()
+      });
     }
 
     logAnalyticsEvent(eventName, params) {
@@ -1484,6 +1559,9 @@
           updatedByUid: this.fb.auth.currentUser ? this.fb.auth.currentUser.uid : "",
           updatedAt: this.fb.serverTimestamp()
         });
+      }
+      for (const tpl of this.state.messageTemplates || []) {
+        await this._fbWriteMessageTemplate(tpl);
       }
     }
   }

@@ -1037,6 +1037,16 @@
       ["p_11", "maybe", ""]
     ]);
 
+    const messageTemplates = [
+      {
+        id: "tpl_demo_stagger",
+        title: "3-Court Staggered Start",
+        audience: "all",
+        body: "Facility note for {date} at {location}: We have 3 courts reserved, so Doubles will start first at {time} ({warmup} warm-up) and Singles will follow as the first court opens.",
+        updatedAt: new Date().toISOString()
+      }
+    ];
+
     return {
       team: {
         id: "demo-team",
@@ -1050,7 +1060,8 @@
       seasons,
       players,
       matches,
-      availability
+      availability,
+      messageTemplates
     };
   }
 

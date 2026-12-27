@@ -106,6 +106,14 @@ rules_version = '2';
 //   - confirmed: bool (optional; player confirmation for lineup/match)
 //   - updatedByUid: string (required, == request.auth.uid)
 //   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/message_templates (Captain-only saved custom templates)
+// Document ID: {templateId}
+// Fields:
+//   - title: string (required, 1..60 chars)
+//   - audience: string (required, team|players|opposing|all)
+//   - body: string (required, 1..1500 chars)
+//   - updatedAt: timestamp (required)
 // ===============================================================
 
 service cloud.firestore {
@@ -391,6 +399,15 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidMessageTemplate(data) {
+      return hasOnlyAllowedFields(['title', 'audience', 'body', 'updatedAt']) &&
+        hasRequiredFields(['title', 'audience', 'body', 'updatedAt']) &&
+        isValidString(data.title, 1, 60) &&
+        data.audience in ['team', 'players', 'opposing', 'all'] &&
+        isValidString(data.body, 1, 1500) &&
+        data.updatedAt is timestamp;
+    }
+
     // ---- Collection Rules ----
 
     match /teams/{teamId} {
@@ -495,6 +512,13 @@ service cloud.firestore {
             isTeamCaptain(teamId) ||
             (isTeamMember(teamId) && memberPlayerId(teamId) == request.resource.data.playerId)
           );
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      // Captain-only saved custom messaging templates
+      match /message_templates/{templateId} {
+        allow read: if isTeamCaptain(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidMessageTemplate(request.resource.data);
         allow delete: if isTeamCaptain(teamId);
       }
     }

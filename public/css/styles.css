@@ -2391,6 +2391,63 @@ button {
   line-height: 1.45;
 }
 
+/* Saved Custom Message Templates */
+.btn-saved-tpl {
+  border-color: #B9D2F0;
+  background: #F3F8FF;
+  color: var(--court-blue);
+}
+
+.btn-saved-tpl.btn-primary {
+  background: var(--court-blue);
+  color: #FFFFFF;
+  border-color: var(--court-blue);
+}
+
+.btn-dashed-tpl {
+  border-style: dashed;
+  border-color: var(--border-strong);
+  background: #FFFFFF;
+  color: var(--ink-700);
+}
+
+.saved-tpl-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin: 0 0 12px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  background: #F4F8FD;
+  border: 1px solid #C8DCF4;
+  font-size: 0.85rem;
+  color: var(--ink-700);
+}
+
+.placeholder-chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip-token-btn {
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid #C8DCF4;
+  background: #F3F8FF;
+  color: var(--court-blue);
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.chip-token-btn:hover {
+  background: #E2EEFC;
+}
+
 @media (max-width: 720px) {
   .landing-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -300,17 +300,25 @@
     return null;
   }
 
-  function refreshMsgDraft() {
-    if (!store.state || store.viewState !== "team") return;
-    ensureSelectedMatches();
-    const season = getActiveSeason();
-    const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
-    const wx = match ? requestMatchWeather(match) : null;
-    const weatherSummary =
-      ui.msgIncludeWeather && wx && wx.status === "ok" ? wx.summaryText : "";
+  function getSavedTemplates() {
+    return (store.state && Array.isArray(store.state.messageTemplates)) ? store.state.messageTemplates : [];
+  }
+
+  function getSelectedSavedTemplate() {
+    if (!String(ui.msgTemplateId || "").startsWith("saved:")) return null;
+    const id = ui.msgTemplateId.slice(6);
+    return getSavedTemplates().find((t) => t.id === id) || null;
+  }
+
+  function buildActiveMsgTemplateData(match, season, weatherSummary) {
+    const savedTpl = getSelectedSavedTemplate();
+    const baseTemplateId = savedTpl
+      ? (ui.msgAudience === "players" ? "lineup" : ui.msgAudience === "opposing" ? "opp_confirm" : "custom")
+      : ui.msgTemplateId;
+
     const tpl = MSG.buildTemplate({
       audience: ui.msgAudience,
-      templateId: ui.msgTemplateId,
+      templateId: baseTemplateId,
       team: store.state.team,
       season,
       match,
@@ -321,9 +329,141 @@
       singlePlayerId: ui.msgSinglePlayerId,
       weatherSummary
     });
+
+    if (savedTpl) {
+      return {
+        ...tpl,
+        title: savedTpl.title,
+        defaultExcludedIds: [],
+        body: MSG.renderCustomTemplateBody(savedTpl.body, {
+          match,
+          team: store.state.team,
+          season,
+          shareUrl: getShareUrl(),
+          weatherSummary
+        })
+      };
+    }
+    return tpl;
+  }
+
+  function refreshMsgDraft() {
+    if (!store.state || store.viewState !== "team") return;
+    ensureSelectedMatches();
+    const season = getActiveSeason();
+    const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
+    const wx = match ? requestMatchWeather(match) : null;
+    const weatherSummary =
+      ui.msgIncludeWeather && wx && wx.status === "ok" ? wx.summaryText : "";
+    const tpl = buildActiveMsgTemplateData(match, season, weatherSummary);
     ui.msgBody = tpl.body;
     ui.msgUserEdited = false;
     ui.msgExcludedIds = new Set(Array.isArray(tpl.defaultExcludedIds) ? tpl.defaultExcludedIds : []);
+  }
+
+  function openSaveTemplateDialog(existingTpl) {
+    const isEdit = Boolean(existingTpl);
+    const defaultAud = existingTpl ? existingTpl.audience : "all";
+    const initialBody = existingTpl ? existingTpl.body : (ui.msgBody || "");
+    const placeholders = [
+      { tok: "{date}", label: "Match Date" },
+      { tok: "{time}", label: "Match Time" },
+      { tok: "{warmup}", label: "Warm-up Time" },
+      { tok: "{opponent}", label: "Opponent" },
+      { tok: "{location}", label: "Facility" },
+      { tok: "{opp_captain}", label: "Opp Captain" },
+      { tok: "{balls}", label: "Match Balls" }
+    ];
+
+    openDialog(
+      isEdit ? "Edit Saved Template" : "Save Reusable Message Template",
+      `<p class="section-sub" style="margin:0 0 12px">Save messages you reuse often (like staggered 3-court start times, gate codes, or club parking instructions). Syncs automatically with your co-captain.</p>
+       <form id="saveTplForm" class="form-grid">
+         <div class="form-field full">
+           <label for="tplTitleInput">Template Name *</label>
+           <input id="tplTitleInput" class="input" maxlength="60" value="${esc(existingTpl ? existingTpl.title : "")}" placeholder="e.g., 3-Court Staggered Start" required />
+         </div>
+         <div class="form-field full">
+           <label for="tplAudSelect">Show Under Audience</label>
+           <select id="tplAudSelect" class="select">
+             <option value="all" ${defaultAud === "all" ? "selected" : ""}>All Audiences (Team, Lineup &amp; Opposing Captain)</option>
+             <option value="team" ${defaultAud === "team" ? "selected" : ""}>Whole Team Only</option>
+             <option value="players" ${defaultAud === "players" ? "selected" : ""}>Lineup &amp; Players Only</option>
+             <option value="opposing" ${defaultAud === "opposing" ? "selected" : ""}>Opposing Captain Only</option>
+           </select>
+         </div>
+         <div class="form-field full">
+           <label for="tplBodyInput">Template Text *</label>
+           <textarea id="tplBodyInput" class="textarea" rows="6" maxlength="1500" placeholder="Type your reusable message..." required>${esc(initialBody)}</textarea>
+           <div class="placeholder-chips" style="margin-top:8px">
+             <span style="font-size:0.76rem;color:var(--ink-500);font-weight:700">Tap to insert auto-fill:</span>
+             ${placeholders.map((p) => `<button type="button" class="chip-token-btn" data-insert-token="${esc(p.tok)}" title="Auto-fills ${esc(p.label)} for the selected match">${esc(p.tok)}</button>`).join("")}
+           </div>
+         </div>
+         <div class="form-field full btn-row" style="justify-content:space-between">
+           <div>${isEdit ? `<button type="button" class="btn btn-danger btn-sm" id="btnDlgDelTpl">Delete Template</button>` : ""}</div>
+           <div class="btn-row">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="submit" class="btn btn-primary">${isEdit ? "Save Changes" : "⭐ Save Template"}</button>
+           </div>
+         </div>
+       </form>`,
+      (body) => {
+        body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const ta = body.querySelector("#tplBodyInput");
+        body.querySelectorAll("[data-insert-token]").forEach((btn) => {
+          btn.addEventListener("click", () => {
+            const tok = btn.getAttribute("data-insert-token");
+            const start = ta.selectionStart != null ? ta.selectionStart : ta.value.length;
+            const end = ta.selectionEnd != null ? ta.selectionEnd : ta.value.length;
+            ta.value = ta.value.slice(0, start) + tok + ta.value.slice(end);
+            ta.focus();
+            ta.setSelectionRange(start + tok.length, start + tok.length);
+          });
+        });
+
+        const delBtn = body.querySelector("#btnDlgDelTpl");
+        if (delBtn && existingTpl) {
+          delBtn.addEventListener("click", async () => {
+            if (!global.confirm(`Delete saved template "${existingTpl.title}"?`)) return;
+            const ok = await runSave(() => store.deleteMessageTemplate(existingTpl.id), "Could not delete template");
+            if (!ok) return;
+            const defaults = { team: "availability", players: "lineup", opposing: "opp_confirm" };
+            ui.msgTemplateId = defaults[ui.msgAudience] || "availability";
+            refreshMsgDraft();
+            closeDialog();
+            renderMain();
+            showToast("Template deleted");
+          });
+        }
+
+        body.querySelector("#saveTplForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const title = body.querySelector("#tplTitleInput").value.trim();
+          const audience = body.querySelector("#tplAudSelect").value;
+          const text = ta.value.trim();
+          if (!title || !text) return;
+          let saved;
+          const ok = await runSave(async () => {
+            saved = await store.upsertMessageTemplate({
+              id: existingTpl ? existingTpl.id : undefined,
+              title,
+              audience,
+              body: text
+            });
+          }, "Could not save template");
+          if (!ok || !saved) return;
+          if (audience !== "all" && audience !== ui.msgAudience) {
+            ui.msgAudience = audience;
+          }
+          ui.msgTemplateId = `saved:${saved.id}`;
+          refreshMsgDraft();
+          closeDialog();
+          renderMain();
+          showToast(isEdit ? `Updated template "${saved.title}"` : `Saved template "${saved.title}"!`);
+        });
+      }
+    );
   }
 
   // ---- Dialog Helper ----
@@ -2143,34 +2283,7 @@
       })
       .join("");
 
-    const shareUrl = getShareUrl();
-    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
-    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
-    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
-
-    const justCreatedBannerHtml = ui.justCreatedTeam
-      ? `<div class="just-created-banner">
-          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
-          <div style="font-size:0.88rem;line-height:1.45">
-            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
-            3) Share your link with teammates!
-          </div>
-          <div class="share-url-box" style="margin-top:10px">
-            <code>${esc(shareUrl)}</code>
-            <div class="btn-row">
-              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
-              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
-            </div>
-          </div>
-          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
-            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
-          </div>
-        </div>`
-      : "";
-
     return `
-      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
@@ -2224,19 +2337,10 @@
     const season = getActiveSeason();
     const matches = getSeasonMatches();
     const match = matches.find((m) => m.id === ui.msgMatchId) || null;
-
-    const tplData = MSG.buildTemplate({
-      audience: ui.msgAudience,
-      templateId: ui.msgTemplateId,
-      team: store.state.team,
-      season,
-      match,
-      upcomingMatches: getUpcomingMatches(),
-      players: store.state.players,
-      availability: store.state.availability,
-      shareUrl: getShareUrl(),
-      singlePlayerId: ui.msgSinglePlayerId
-    });
+    const remWxForCustom = match ? requestMatchWeather(match) : null;
+    const wxSummaryForCustom = remWxForCustom && remWxForCustom.status === "ok" ? remWxForCustom.summaryText : "";
+    const tplData = buildActiveMsgTemplateData(match, season, wxSummaryForCustom);
+    const activeSavedTpl = getSelectedSavedTemplate();
 
     const activeRecipients = tplData.recipients.filter((r) => !ui.msgExcludedIds.has(r.id));
     const phones = activeRecipients.map((r) => r.phone).filter(Boolean);
@@ -2266,39 +2370,22 @@
       ]
     };
 
-    const shareUrl = getShareUrl();
-    const isHostedCloud = Boolean(global.COURTSIDE_FIREBASE_CONFIG && global.COURTSIDE_FIREBASE_CONFIG.apiKey);
-    const selfSmsBody = `${store.state.team.name || "My Tennis Team"} link: ${shareUrl}\nTeam ID: ${store.state.team.id || store.activeTeamId || ""}\n(Keep your Captain PIN saved privately!)`;
-    const selfSmsHref = MSG.buildSmsUri([], selfSmsBody, store.state.team.name || "Tennis Team Link");
+    const savedForAudience = getSavedTemplates().filter(
+      (t) => t.audience === "all" || t.audience === ui.msgAudience
+    );
 
-    const justCreatedBannerHtml = ui.justCreatedTeam
-      ? `<div class="just-created-banner">
-          <div style="font-weight:800;font-size:1rem;margin-bottom:4px">🎉 Your team space is ready!</div>
-          <div style="font-size:0.88rem;line-height:1.45">
-            1) Save your private team link &amp; Captain PIN (text it to yourself below!) &nbsp;•&nbsp;
-            2) Upload your TennisLink roster &amp; schedule &nbsp;•&nbsp;
-            3) Share your link with teammates!
-          </div>
-          <div class="share-url-box" style="margin-top:10px">
-            <code>${esc(shareUrl)}</code>
-            <div class="btn-row">
-              <button type="button" class="btn btn-volt btn-sm" id="btnCopyShareLink">🔗 Copy Link</button>
-              <a class="btn btn-sm btn-primary" href="${esc(selfSmsHref)}">📱 Text Myself Link</a>
-            </div>
-          </div>
-          <div style="font-size:0.8rem;margin-top:8px;opacity:0.9">
-            Tip: Save your Captain PIN (or share it with a co-captain)—for privacy, lost PINs cannot be recovered.
-          </div>
-        </div>`
-      : "";
+    const allConfirmedLineup =
+      ui.msgAudience === "players" &&
+      ui.msgTemplateId === "confirm" &&
+      tplData.recipients.length > 0 &&
+      activeRecipients.length === 0;
 
     return `
-      ${justCreatedBannerHtml}
       <section class="card">
         <div class="section-head">
           <div>
             <h2 class="section-title">Captain Messaging Hub</h2>
-            <p class="section-sub">One-click copy-paste templates &amp; native SMS links (no paid SMS service needed).</p>
+            <p class="section-sub">One-click templates, saved team presets &amp; native SMS links (no paid SMS service needed).</p>
           </div>
           <div class="segmented">
             <button type="button" class="seg-btn ${ui.msgAudience === "team" ? "active" : ""}" data-msg-aud="team">👥 Whole Team</button>
@@ -2357,7 +2444,26 @@
                 `<button type="button" class="btn btn-sm ${ui.msgTemplateId === t.id ? "btn-primary" : ""}" data-msg-tpl="${esc(t.id)}">${t.label}</button>`
             )
             .join("")}
+          ${savedForAudience
+            .map(
+              (t) =>
+                `<button type="button" class="btn btn-sm btn-saved-tpl ${ui.msgTemplateId === `saved:${t.id}` ? "btn-primary" : ""}" data-msg-tpl="saved:${esc(t.id)}">⭐ ${esc(t.title)}</button>`
+            )
+            .join("")}
+          <button type="button" class="btn btn-sm btn-dashed-tpl" id="btnSaveCustomTemplate" title="Save the current message as a reusable template">+ Save as Template</button>
         </div>
+
+        ${
+          activeSavedTpl
+            ? `<div class="saved-tpl-bar">
+                <span>⭐ Using saved template: <strong>${esc(activeSavedTpl.title)}</strong></span>
+                <div class="btn-row">
+                  <button type="button" class="btn btn-sm" id="btnEditCustomTemplate">✏️ Edit Template</button>
+                  <button type="button" class="btn btn-sm btn-danger" id="btnDeleteCustomTemplate">Delete</button>
+                </div>
+              </div>`
+            : ""
+        }
 
         ${
           tplData.recipients.length
@@ -2365,6 +2471,10 @@
                 <div style="font-size:0.8rem;font-weight:700;color:var(--ink-700)">${
                   ui.msgAudience === "team" && ui.msgTemplateId === "availability"
                     ? "Recipients (default: captains + players who haven't entered availability for this match — click to include/exclude):"
+                    : ui.msgAudience === "players" && ui.msgTemplateId === "confirm"
+                    ? allConfirmedLineup
+                      ? "✅ Everyone in the lineup has already confirmed! Click any name below if you still want to text them:"
+                      : "Recipients (default: lineup players who haven't confirmed yet — click to include/exclude):"
                     : ui.msgAudience === "opposing"
                     ? "Recipients (opposing captain + your team captains — click to include/exclude):"
                     : "Recipients (click to include/exclude):"
@@ -3887,6 +3997,35 @@
       });
     });
 
+    const saveCustomTplBtn = root.querySelector("#btnSaveCustomTemplate");
+    if (saveCustomTplBtn) {
+      saveCustomTplBtn.addEventListener("click", () => openSaveTemplateDialog(null));
+    }
+
+    const editCustomTplBtn = root.querySelector("#btnEditCustomTemplate");
+    if (editCustomTplBtn) {
+      editCustomTplBtn.addEventListener("click", () => {
+        const cur = getSelectedSavedTemplate();
+        if (cur) openSaveTemplateDialog(cur);
+      });
+    }
+
+    const delCustomTplBtn = root.querySelector("#btnDeleteCustomTemplate");
+    if (delCustomTplBtn) {
+      delCustomTplBtn.addEventListener("click", async () => {
+        const cur = getSelectedSavedTemplate();
+        if (!cur) return;
+        if (!global.confirm(`Delete saved template "${cur.title}"?`)) return;
+        const ok = await runSave(() => store.deleteMessageTemplate(cur.id), "Could not delete template");
+        if (!ok) return;
+        const defaults = { team: "availability", players: "lineup", opposing: "opp_confirm" };
+        ui.msgTemplateId = defaults[ui.msgAudience] || "availability";
+        refreshMsgDraft();
+        renderMain();
+        showToast("Template deleted");
+      });
+    }
+
     const msgMatchSel = root.querySelector("#msgMatchSelect");
     if (msgMatchSel) {
       msgMatchSel.addEventListener("change", () => {
@@ -3950,18 +4089,7 @@
         if (openSms) {
           const season = getActiveSeason();
           const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
-          const tplData = MSG.buildTemplate({
-            audience: ui.msgAudience,
-            templateId: ui.msgTemplateId,
-            team: store.state.team,
-            season,
-            match,
-            upcomingMatches: getUpcomingMatches(),
-            players: store.state.players,
-            availability: store.state.availability,
-            shareUrl: getShareUrl(),
-            singlePlayerId: ui.msgSinglePlayerId
-          });
+          const tplData = buildActiveMsgTemplateData(match, season, "");
           const phones = tplData.recipients
             .filter((r) => !ui.msgExcludedIds.has(r.id))
             .map((r) => r.phone)
@@ -3987,18 +4115,7 @@
       copyPhonesBtn.addEventListener("click", async () => {
         const season = getActiveSeason();
         const match = getSeasonMatches().find((m) => m.id === ui.msgMatchId) || null;
-        const tplData = MSG.buildTemplate({
-          audience: ui.msgAudience,
-          templateId: ui.msgTemplateId,
-          team: store.state.team,
-          season,
-          match,
-          upcomingMatches: getUpcomingMatches(),
-          players: store.state.players,
-          availability: store.state.availability,
-          shareUrl: getShareUrl(),
-          singlePlayerId: ui.msgSinglePlayerId
-        });
+        const tplData = buildActiveMsgTemplateData(match, season, "");
         const phones = tplData.recipients
           .filter((r) => !ui.msgExcludedIds.has(r.id))
           .map((r) => M.formatPhoneDisplay(r.phone))
