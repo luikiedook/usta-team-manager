@@ -330,7 +330,14 @@
       this.missingTeamId = "";
       this.mode = "local";
       this.viewState = "team";
-      await this.loadLocalState("demo-team");
+      // Always seed fresh relative dates so the sample team shows live weather, notes, and messaging
+      const demo = global.CourtSideModels.createDemoData();
+      demo.team.id = "demo-team";
+      demo.team.captainPinHash = await global.CourtSideModels.hashPin("1234");
+      this.state = demo;
+      this.persistLocal();
+      // Unlock Captain Mode as Alex Rivera so visitors immediately experience the Texts Hub & Captain tools
+      this.saveSession({ currentPlayerId: "p_01", isCaptainUnlocked: true, teamCode: "demo-team" });
       try {
         const url = new URL(global.location.href);
         url.searchParams.delete("home");

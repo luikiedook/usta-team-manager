@@ -30,6 +30,7 @@
     isLoading: true,
     largeText: Boolean(savedPrefs.largeText),
     justCreatedTeam: false,
+    dismissedDemoTour: false,
     activeTab: "schedule",
     selectedMatchId: "",
     scoreMatchId: "",
@@ -149,6 +150,7 @@
     ui.msgExcludedIds = new Set();
     ui.syncPasteText = "";
     ui.syncPreview = null;
+    ui.dismissedDemoTour = false;
   }
 
   function getSuggestedSeason() {
@@ -722,7 +724,7 @@
               ? `<button type="button" class="btn btn-volt" id="btnLandingCreateTeam" style="min-height:48px;padding:10px 20px;font-size:0.98rem">+ Create a New Team (Free)</button>`
               : ""
           }
-          <button type="button" class="btn" id="btnLandingDemo" style="min-height:48px;background:rgba(255,255,255,0.14);color:#FFFFFF;border-color:rgba(255,255,255,0.28)">Explore Sample Team</button>
+          <button type="button" class="btn" id="btnLandingDemo" style="min-height:48px;background:rgba(255,255,255,0.14);color:#FFFFFF;border-color:rgba(255,255,255,0.28)">💬 Explore Sample Team (Try Texts &amp; Lineups)</button>
         </div>
       </section>
 
@@ -3228,6 +3230,31 @@
     `;
   }
 
+  function renderDemoTourBanner() {
+    if (store.activeTeamId !== "demo-team" || ui.dismissedDemoTour) return "";
+    return `
+      <section class="demo-comm-banner" aria-label="Sample team communication highlights">
+        <div class="demo-comm-top">
+          <div>
+            <span class="badge badge-captain">Sample Team Preview</span>
+            <strong style="margin-left:6px;color:var(--navy-900)">Built for Effortless Team &amp; Captain Communication</strong>
+          </div>
+          <button type="button" class="icon-btn" id="btnDismissDemoTour" aria-label="Dismiss sample banner" title="Hide this banner">✕</button>
+        </div>
+        <p class="demo-comm-sub">
+          You're signed in as <strong>Alex Rivera (Captain)</strong> with Captain Mode unlocked so you can try every messaging tool—zero paid SMS service needed:
+        </p>
+        <div class="btn-row">
+          <button type="button" class="btn btn-sm btn-primary" data-demo-jump="team|reminder">💬 Match Day &amp; Weather Text</button>
+          <button type="button" class="btn btn-sm" data-demo-jump="team|availability">📣 Nudge Non-Responders</button>
+          <button type="button" class="btn btn-sm" data-demo-jump="players|lineup">🎾 Text Lineup / Subs</button>
+          <button type="button" class="btn btn-sm" data-demo-jump="opposing|opp_confirm">🤝 Text Opposing Captain</button>
+          ${store.canUseCloud() ? `<button type="button" class="btn btn-sm btn-volt" id="btnDemoCreateReal">+ Create Your Real Team</button>` : ""}
+        </div>
+      </section>
+    `;
+  }
+
   // ---- Main Render & Event Wiring ----
   function renderMain() {
     const main = document.getElementById("mainContent");
@@ -3250,16 +3277,45 @@
       bindMainEvents(main);
       return;
     }
-    if (ui.activeTab === "schedule") main.innerHTML = renderScheduleView();
-    else if (ui.activeTab === "lineup") main.innerHTML = renderLineupView();
-    else if (ui.activeTab === "scores") main.innerHTML = renderScoresView();
-    else if (ui.activeTab === "roster") main.innerHTML = renderRosterView();
-    else if (ui.activeTab === "messaging") main.innerHTML = renderMessagingView();
-    else if (ui.activeTab === "sync") main.innerHTML = renderSyncView();
+    let viewHtml = "";
+    if (ui.activeTab === "schedule") viewHtml = renderScheduleView();
+    else if (ui.activeTab === "lineup") viewHtml = renderLineupView();
+    else if (ui.activeTab === "scores") viewHtml = renderScoresView();
+    else if (ui.activeTab === "roster") viewHtml = renderRosterView();
+    else if (ui.activeTab === "messaging") viewHtml = renderMessagingView();
+    else if (ui.activeTab === "sync") viewHtml = renderSyncView();
+    main.innerHTML = renderDemoTourBanner() + viewHtml;
     bindMainEvents(main);
   }
 
   function bindMainEvents(root) {
+    // Sample Team Communication Tour Banner shortcuts
+    const dismissDemoBtn = root.querySelector("#btnDismissDemoTour");
+    if (dismissDemoBtn) {
+      dismissDemoBtn.addEventListener("click", () => {
+        ui.dismissedDemoTour = true;
+        renderMain();
+      });
+    }
+
+    const demoCreateReal = root.querySelector("#btnDemoCreateReal");
+    if (demoCreateReal) {
+      demoCreateReal.addEventListener("click", () => openCreateTeamDialog());
+    }
+
+    root.querySelectorAll("[data-demo-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [aud, tpl] = btn.getAttribute("data-demo-jump").split("|");
+        const upcoming = getUpcomingMatches();
+        ui.msgMatchId = (upcoming[0] || getSeasonMatches()[0] || {}).id || "";
+        ui.msgAudience = aud || "team";
+        ui.msgTemplateId = tpl || "reminder";
+        ui.activeTab = "messaging";
+        refreshMsgDraft();
+        renderAll();
+      });
+    });
+
     // Landing Page & Not Found events
     const createTeamBtn = root.querySelector("#btnLandingCreateTeam") || root.querySelector("#btnNotFoundCreate");
     if (createTeamBtn) {
@@ -3286,7 +3342,7 @@
           ui.isLoading = false;
           renderAll();
         }
-        showToast("Exploring Sample Team (offline demo — PIN: 1234)");
+        showToast("Sample Team loaded in Captain Mode — try the 💬 Texts tab!");
       });
     }
 

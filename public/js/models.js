@@ -741,6 +741,11 @@
   function createDemoData() {
     const winterId = "season_winter_2026";
     const springId = "season_spring_2027";
+    const offsetDate = (days) => {
+      const d = new Date();
+      d.setDate(d.getDate() + days);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    };
 
     const players = [
       { id: "p_01", name: "Alex Rivera",     ntrp: "4.0", ratingType: "C", preferredCourt: "Both",    isCaptain: true,  active: true, cityState: "Austin, TX", phone: "(555) 010-2401", email: "alex.rivera@example.com", notes: "Captain — prefers 1D or 1S" },
@@ -787,16 +792,17 @@
         id: "m_w1",
         seasonId: winterId,
         matchNumber: "1004821",
-        date: "2026-12-06",
+        date: offsetDate(-7),
         time: "13:00",
         opponent: "Westlake Baseline 4.0",
         homeAway: "Home",
         location: "South Austin Tennis Center",
-        address: "1000 Cumberland Rd",
+        address: "1000 Cumberland Rd, Austin, TX",
         opposingCaptainName: "Derek Morales",
         opposingCaptainPhone: "(555) 019-8801",
         status: "completed",
         teamScore: "W 4-1",
+        ballsAssignedTo: "Alex Rivera",
         notes: "Courts 1-5 reserved. Bring 1 can of Penn Extra Duty per court.",
         lineup: {
           "1S": ["p_02"],
@@ -817,17 +823,18 @@
         id: "m_w2",
         seasonId: winterId,
         matchNumber: "1004829",
-        date: "2026-12-20",
+        date: offsetDate(3),
         time: "14:00",
         opponent: "Barton Creek Aces",
         homeAway: "Home",
         location: "South Austin Tennis Center",
-        address: "1000 Cumberland Rd",
+        address: "1000 Cumberland Rd, Austin, TX",
         opposingCaptainName: "Lauren Vega",
         opposingCaptainPhone: "(555) 019-8802",
         status: "scheduled",
         teamScore: "",
-        notes: "Arrive by 1:35 PM for 15-min warm-up. Courts 2-6.",
+        ballsAssignedTo: "Marcus Chen",
+        notes: "Arrive by 1:30 PM for warm-up. Courts 2-6 reserved.",
         lineup: {
           "1S": ["p_02"],
           "1D": ["p_03", "p_05"],
@@ -840,16 +847,17 @@
         id: "m_w3",
         seasonId: winterId,
         matchNumber: "1004837",
-        date: "2027-01-10",
+        date: offsetDate(10),
         time: "10:30",
         opponent: "Cedar Park Net Rushers",
         homeAway: "Away",
         location: "Brushy Creek Tennis Club",
-        address: "2400 Brushy Creek Rd",
+        address: "2400 Brushy Creek Rd, Cedar Park, TX",
         opposingCaptainName: "Kevin Park",
         opposingCaptainPhone: "(555) 019-8803",
         status: "scheduled",
         teamScore: "",
+        ballsAssignedTo: "",
         notes: "$10 guest court fee per player — pay at front desk.",
         lineup: {
           "1S": ["p_07"],
@@ -863,16 +871,17 @@
         id: "m_w4",
         seasonId: winterId,
         matchNumber: "1004845",
-        date: "2027-01-17",
+        date: offsetDate(17),
         time: "13:30",
         opponent: "Lakeway Topspin",
         homeAway: "Home",
         location: "South Austin Tennis Center",
-        address: "1000 Cumberland Rd",
+        address: "1000 Cumberland Rd, Austin, TX",
         opposingCaptainName: "Tanya Alverez",
         opposingCaptainPhone: "(555) 019-8804",
         status: "scheduled",
         teamScore: "",
+        ballsAssignedTo: "",
         notes: "",
         lineup: {}
       },
@@ -880,16 +889,17 @@
         id: "m_w5",
         seasonId: winterId,
         matchNumber: "1004853",
-        date: "2027-01-24",
+        date: offsetDate(24),
         time: "15:00",
         opponent: "Mueller Match Point",
         homeAway: "Away",
         location: "Pharr Tennis Center",
-        address: "4201 Brookview Rd",
+        address: "4201 Brookview Rd, Austin, TX",
         opposingCaptainName: "Greg Thornton",
         opposingCaptainPhone: "(555) 019-8805",
         status: "scheduled",
         teamScore: "",
+        ballsAssignedTo: "",
         notes: "",
         lineup: {}
       },
@@ -897,16 +907,17 @@
         id: "m_s1",
         seasonId: springId,
         matchNumber: "2009101",
-        date: "2027-03-07",
+        date: offsetDate(60),
         time: "09:30",
         opponent: "Zilker Clay Breakers",
         homeAway: "Home",
         location: "South Austin Tennis Center",
-        address: "1000 Cumberland Rd",
+        address: "1000 Cumberland Rd, Austin, TX",
         opposingCaptainName: "Monica Shah",
         opposingCaptainPhone: "(555) 019-9901",
         status: "scheduled",
         teamScore: "",
+        ballsAssignedTo: "",
         notes: "Spring opener — 2 Singles / 3 Doubles format!",
         lineup: {
           "1S": ["p_02"],
@@ -920,16 +931,17 @@
         id: "m_s2",
         seasonId: springId,
         matchNumber: "2009112",
-        date: "2027-03-14",
+        date: offsetDate(67),
         time: "11:00",
         opponent: "Domain Tiebreakers",
         homeAway: "Away",
         location: "Northside Racquet Club",
-        address: "11800 Burnet Rd",
+        address: "11800 Burnet Rd, Austin, TX",
         opposingCaptainName: "Paul Lindqvist",
         opposingCaptainPhone: "(555) 019-9902",
         status: "scheduled",
         teamScore: "",
+        ballsAssignedTo: "",
         notes: "",
         lineup: {}
       },
@@ -937,16 +949,17 @@
         id: "m_s3",
         seasonId: springId,
         matchNumber: "2009124",
-        date: "2027-03-21",
+        date: offsetDate(74),
         time: "13:00",
         opponent: "River Place Ralliers",
         homeAway: "Home",
         location: "South Austin Tennis Center",
-        address: "1000 Cumberland Rd",
+        address: "1000 Cumberland Rd, Austin, TX",
         opposingCaptainName: "Hannah Cho",
         opposingCaptainPhone: "(555) 019-9903",
         status: "scheduled",
         teamScore: "",
+        ballsAssignedTo: "",
         notes: "",
         lineup: {}
       }
@@ -954,32 +967,31 @@
 
     const availability = {};
     const seedAvail = (matchId, list) => {
-      list.forEach(([playerId, status, note]) => {
+      list.forEach(([playerId, status, note, confirmed]) => {
         availability[`${matchId}_${playerId}`] = {
           matchId,
           playerId,
           status,
           note: note || "",
+          confirmed: Boolean(confirmed),
           updatedAt: new Date().toISOString()
         };
       });
     };
 
     seedAvail("m_w2", [
-      ["p_01", "available", ""],
-      ["p_02", "available", "Ready for 1S"],
-      ["p_03", "available", ""],
-      ["p_04", "available", ""],
-      ["p_05", "available", ""],
-      ["p_06", "available", ""],
-      ["p_07", "unavailable", "Out of town"],
-      ["p_08", "maybe", "Can sub if needed"],
-      ["p_09", "available", ""],
-      ["p_10", "available", ""],
-      ["p_11", "available", "Happy to play or sub"],
-      ["p_12", "unavailable", "Family event"],
-      ["p_13", "available", "2 PM works great"],
-      ["p_14", "available", ""]
+      ["p_01", "available", "", false],
+      ["p_02", "available", "Ready for 1S — arriving early", true],
+      ["p_03", "available", "Bringing 5 cans of Extra Duty balls", true],
+      ["p_04", "available", "", true],
+      ["p_05", "available", "Might be 10 min late for warm-up", true],
+      ["p_06", "available", "Prefer doubles only this week", true],
+      ["p_07", "unavailable", "Out of town", false],
+      ["p_08", "maybe", "Can sub if anyone drops out", false],
+      ["p_09", "available", "", true],
+      ["p_10", "available", "", false],
+      ["p_11", "available", "Happy to sub if needed", false],
+      ["p_12", "unavailable", "Family event", false]
     ]);
 
     seedAvail("m_w3", [
