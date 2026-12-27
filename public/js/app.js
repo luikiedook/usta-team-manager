@@ -452,7 +452,7 @@
             </svg>
           </div>
         </div>
-        <h2 class="welcome-title">Welcome to ${esc(s.team.name || "CourtSide USTA")}</h2>
+        <h2 class="welcome-title">Welcome to ${esc(s.team.name || "CourtSide")}</h2>
         <p class="welcome-sub">Tap your name below to see your schedule and mark availability.<br/>Your phone will remember you—no password needed.</p>
         <div class="welcome-name-grid">
           ${players
@@ -475,7 +475,7 @@
 
   function openCreateTeamDialog() {
     openDialog(
-      "Create Your USTA Team",
+      "Create Your League Team",
       `<p class="section-sub" style="margin:0 0 14px">Set up your own private team space in 30 seconds. Your roster, schedule, and phone numbers stay completely separate from every other team.</p>
        <form id="createTeamForm" class="form-grid">
          <div class="form-field full">
@@ -608,11 +608,11 @@
     return `
       <section class="card hero-match landing-hero">
         <div class="hero-eyebrow">
-          <span class="landing-club-pill">🎾 Built at Grey Rock Tennis Club • Free for USTA Teams</span>
+          <span class="landing-club-pill">🎾 Built at Grey Rock Tennis Club • Free for League Teams</span>
         </div>
-        <h2 class="hero-opponent" style="margin-top:8px">Simple USTA League Team Management</h2>
+        <h2 class="hero-opponent" style="margin-top:8px">Simple League Tennis Team Management</h2>
         <p style="margin:10px 0 0;color:rgba(255,255,255,0.88);max-width:640px;font-size:0.98rem;line-height:1.5">
-          One-tap player availability, match-time weather, lineup builder, scorecards, and copy-paste team texts—designed for busy captains and non-tech-savvy players alike. No passwords or accounts required for teammates.
+          One-tap player availability, match-time weather, lineup builder, scorecards, and copy-paste team texts—built for USTA League captains and non-tech-savvy players alike. No passwords or accounts required for teammates.
         </p>
         <div class="btn-row" style="margin-top:18px">
           ${
@@ -689,7 +689,7 @@
     const footerCapBtn = document.getElementById("footerCaptainBtn");
 
     if (ui.isLoading) {
-      document.getElementById("headerTeamName").textContent = "CourtSide USTA";
+      document.getElementById("headerTeamName").textContent = "CourtSide";
       document.getElementById("headerFlight").textContent = "Loading...";
       if (idBtn) idBtn.hidden = true;
       if (ustaLink) ustaLink.hidden = true;
@@ -700,8 +700,8 @@
     }
 
     if (store.viewState === "landing" || store.viewState === "not_found" || !store.state) {
-      document.getElementById("headerTeamName").textContent = "CourtSide USTA";
-      document.getElementById("headerFlight").textContent = "Free USTA League Team Manager";
+      document.getElementById("headerTeamName").textContent = "CourtSide";
+      document.getElementById("headerFlight").textContent = "Free League Tennis Team Manager";
       if (idBtn) idBtn.hidden = true;
       if (ustaLink) ustaLink.hidden = true;
       if (capBtn) capBtn.hidden = true;
@@ -722,7 +722,7 @@
       ui.activeTab = "schedule";
     }
 
-    document.getElementById("headerTeamName").textContent = s.team.name || "CourtSide USTA";
+    document.getElementById("headerTeamName").textContent = s.team.name || "CourtSide";
     document.getElementById("headerFlight").textContent = season
       ? `${season.name} • ${season.flight || `${season.singlesCount}S / ${season.doublesCount}D`}`
       : "USTA League Team";

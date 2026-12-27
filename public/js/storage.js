@@ -252,7 +252,7 @@
       return {
         team: {
           id: teamId || "my-usta-team",
-          name: "CourtSide USTA",
+          name: "CourtSide",
           homeFacility: "",
           activeSeasonId: "",
           tennisLinkUrl: global.CourtSideModels.DEFAULT_USTA_URL,
