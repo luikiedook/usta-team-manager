@@ -38,6 +38,10 @@
     dismissedDemoTour: false,
     scorecardDirty: false,
     savedPlayerPrefId: "",
+    pendingStoreRender: false,
+    autoFillMode: "fair",
+    manifestBlobUrl: "",
+    manifestTeamKey: "",
     activeTab: "schedule",
     selectedMatchId: "",
     scoreMatchId: "",
@@ -587,6 +591,7 @@
 
   function getPlayerCourtInMatch(match, playerId) {
     if (!match || !match.lineup || !playerId) return null;
+    if (!M.isLineupVisible(match, ui.session.isCaptainUnlocked)) return null;
     for (const [slotKey, arr] of Object.entries(match.lineup)) {
       if (Array.isArray(arr) && arr.includes(playerId)) {
         const partnerId = arr.find((id) => id && id !== playerId && id !== M.DEFAULT_LINE_MARKER);
@@ -595,6 +600,53 @@
       }
     }
     return null;
+  }
+
+  function syncDynamicTeamManifest() {
+    try {
+      const link = document.querySelector('link[rel="manifest"]');
+      if (!link || typeof Blob === "undefined" || !global.URL || typeof global.URL.createObjectURL !== "function") return;
+      const teamId =
+        store.viewState === "team" && store.state && store.state.team
+          ? store.cleanTeamId(store.state.team.id || store.activeTeamId)
+          : "";
+      const teamName = (store.state && store.state.team && store.state.team.name) || "CourtSide";
+      const nextKey = teamId && teamId !== "demo-team" ? `${teamId}|${teamName}` : "default";
+      if (ui.manifestTeamKey === nextKey) return;
+      ui.manifestTeamKey = nextKey;
+
+      if (ui.manifestBlobUrl) {
+        try { global.URL.revokeObjectURL(ui.manifestBlobUrl); } catch (_) {}
+        ui.manifestBlobUrl = "";
+      }
+
+      if (nextKey === "default") {
+        link.setAttribute("href", "manifest.json");
+        return;
+      }
+
+      const origin = (global.location && global.location.origin && global.location.origin !== "null")
+        ? global.location.origin
+        : "https://tennis-league.web.app";
+      const manifestObj = {
+        name: `${teamName} — CourtSide`,
+        short_name: String(teamName).slice(0, 14) || "CourtSide",
+        description: "League tennis schedule, availability, lineups, and match scores.",
+        start_url: `${origin}/?team=${encodeURIComponent(teamId)}`,
+        scope: `${origin}/`,
+        display: "standalone",
+        background_color: "#0B1F3A",
+        theme_color: "#0B1F3A",
+        icons: [
+          { src: `${origin}/icon-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: `${origin}/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any maskable" },
+          { src: `${origin}/icon.svg`, sizes: "any", type: "image/svg+xml", purpose: "any" }
+        ]
+      };
+      const blob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
+      ui.manifestBlobUrl = global.URL.createObjectURL(blob);
+      link.setAttribute("href", ui.manifestBlobUrl);
+    } catch (_) {}
   }
 
   function getSeasonRecordsById(matches, season) {
@@ -697,26 +749,44 @@
   }
 
   function openHomeScreenHelpDialog() {
+    const activeTeam =
+      store.viewState === "team" && store.state && store.state.team
+        ? store.cleanTeamId(store.state.team.id || store.activeTeamId)
+        : "";
+    const hasRealTeam = Boolean(activeTeam && activeTeam !== "demo-team");
+    const shareUrl = hasRealTeam ? getShareUrl() : "";
+
     openDialog(
       "Add to Your Phone Home Screen",
       `<p style="margin:0 0 14px;font-size:0.96rem;color:var(--ink-700)">
          Save this page to your phone so you can open your tennis schedule in 1 tap—no more searching through old text messages.
        </p>
+       ${
+         hasRealTeam
+           ? `<div class="share-url-box" style="margin-bottom:12px">
+               <div>
+                 <div style="font-size:0.76rem;font-weight:800;color:var(--ink-500)">Your Team ID (if asked on first Home Screen launch)</div>
+                 <code>${esc(activeTeam)}</code>
+               </div>
+               <button type="button" class="btn btn-sm btn-volt" id="btnHomeHelpCopyId">📋 Copy Team ID</button>
+             </div>`
+           : ""
+       }
        <div style="display:grid;gap:12px">
          <div class="callout">
            <strong style="display:block;margin-bottom:4px;font-size:0.96rem">iPhone (Safari)</strong>
            <ol style="margin:0;padding-left:20px;line-height:1.6">
+             <li>Make sure you're viewing your team page (<code>${esc(shareUrl || "tennis-league.web.app")}</code>) in Safari.</li>
              <li>Tap the <strong>Share</strong> icon (square with an arrow pointing up) at the bottom of your screen.</li>
-             <li>Scroll down and tap <strong>Add to Home Screen</strong>.</li>
-             <li>Tap <strong>Add</strong> in the top-right corner.</li>
+             <li>Scroll down and tap <strong>Add to Home Screen</strong>, then tap <strong>Add</strong>.</li>
+             ${hasRealTeam ? `<li><em>Tip:</em> iPhone Home Screen apps use separate storage from Safari—if prompted once on first open, paste Team ID <strong>${esc(activeTeam)}</strong> and your icon will remember your team automatically from then on.</li>` : ""}
            </ol>
          </div>
          <div class="callout">
            <strong style="display:block;margin-bottom:4px;font-size:0.96rem">Android (Chrome)</strong>
            <ol style="margin:0;padding-left:20px;line-height:1.6">
              <li>Tap the <strong>Menu (⋮)</strong> button in the top-right corner.</li>
-             <li>Tap <strong>Add to Home screen</strong> (or <strong>Install app</strong>).</li>
-             <li>Tap <strong>Add</strong> to confirm.</li>
+             <li>Tap <strong>Add to Home screen</strong> (or <strong>Install app</strong>), then tap <strong>Add</strong>.</li>
            </ol>
          </div>
        </div>
@@ -725,6 +795,13 @@
        </div>`,
       (body) => {
         body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const cpBtn = body.querySelector("#btnHomeHelpCopyId");
+        if (cpBtn && activeTeam) {
+          cpBtn.addEventListener("click", async () => {
+            await MSG.copyToClipboard(activeTeam);
+            showToast(`Copied Team ID: ${activeTeam}`);
+          });
+        }
       }
     );
   }
@@ -1025,6 +1102,7 @@
     }
 
     if (store.viewState === "landing" || store.viewState === "not_found" || store.viewState === "connection_error" || !store.state) {
+      syncDynamicTeamManifest();
       document.getElementById("headerTeamName").textContent = "CourtSide";
       document.getElementById("headerFlight").textContent = "Free League Tennis Team Manager";
       if (idBtn) idBtn.hidden = true;
@@ -1042,6 +1120,7 @@
     const season = getActiveSeason();
     const isCap = ui.session.isCaptainUnlocked;
     const isWelcome = shouldShowWelcomeScreen();
+    syncDynamicTeamManifest();
 
     // Never leave a locked user stranded on a captain-only tab
     if (!isCap && (ui.activeTab === "messaging" || ui.activeTab === "sync")) {
@@ -1149,8 +1228,10 @@
     if (nextMatch) {
       const fmt = M.getMatchFormat(nextMatch, season);
       const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
-      const assignedCount = M.getAssignedPlayerIds(nextMatch).size;
-      const confirmedCount = countConfirmed(nextMatch);
+      const heroLineupVisible = M.isLineupVisible(nextMatch, isCap);
+      const assignedCount = heroLineupVisible ? M.getAssignedPlayerIds(nextMatch).size : 0;
+      const confirmedCount = heroLineupVisible ? countConfirmed(nextMatch) : 0;
+      const heroConflicts = isCap ? M.getLineupAvailabilityConflicts(nextMatch, store.state.players, store.state.availability) : null;
       const heroNotesCount = countMatchNotes(nextMatch.id);
       let availCount = 0;
       let maybeCount = 0;
@@ -1200,6 +1281,11 @@
                 </button>
               </div>
             </div>`;
+        } else if (!heroLineupVisible) {
+          playingBannerHtml = `
+            <div class="playing-callout is-not-playing">
+              Captain is finalizing this week's lineup — tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> below so they know your availability.
+            </div>`;
         } else if (assignedCount > 0) {
           const subNote = mySt === "available" ? " (marked available as sub)" : "";
           playingBannerHtml = `
@@ -1240,8 +1326,13 @@
                 <span class="hero-stat-pill">✅ ${availCount} Yes</span>
                 <span class="hero-stat-pill">🤔 ${maybeCount} Maybe</span>
                 <span class="hero-stat-pill">❌ ${outCount} No</span>
-                <span class="hero-stat-pill">🎾 Lineup: ${assignedCount}/${needed}</span>
+                <span class="hero-stat-pill">🎾 Lineup: ${heroLineupVisible ? `${assignedCount}/${needed}${isCap && nextMatch.lineupPublished === false ? " (Draft)" : ""}` : "In Draft"}</span>
                 ${assignedCount > 0 ? `<span class="hero-stat-pill">✓ Confirmed: ${confirmedCount}/${assignedCount}</span>` : ""}
+                ${
+                  isCap && heroConflicts && (heroConflicts.unavailable.length > 0 || heroConflicts.inactive.length > 0)
+                    ? `<button type="button" class="hero-stat-pill hero-stat-btn" style="background:#FEE2E2;color:#991B1B;border-color:#FCA5A5" data-open-match="${esc(nextMatch.id)}|lineup">⚠️ ${heroConflicts.unavailable.length + heroConflicts.inactive.length} Lineup Conflict</button>`
+                    : ""
+                }
                 ${
                   isCap && heroNotesCount > 0
                     ? `<button type="button" class="hero-stat-pill hero-stat-btn" data-open-match="${esc(nextMatch.id)}|availability">📝 ${heroNotesCount} Note${heroNotesCount === 1 ? "" : "s"}</button>`
@@ -1348,7 +1439,7 @@
                 const st = av ? av.status : "pending";
                 const note = av ? av.note : "";
                 const labelMap = { available: "✓ Yes", maybe: "? Maybe", unavailable: "✕ No", pending: "— Set" };
-                const isAssigned = M.getAssignedPlayerIds(m).has(p.id);
+                const isAssigned = M.isLineupVisible(m, isCap) && M.getAssignedPlayerIds(m).has(p.id);
                 const title = [
                   `${p.name} — tap to cycle Yes / Maybe / No`,
                   isAssigned ? "In lineup" : "",
@@ -1476,7 +1567,12 @@
           .map((m) => {
             const fmt = M.getMatchFormat(m, season);
             const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
-            const assigned = M.getAssignedPlayerIds(m).size;
+            const cardLineupVisible = M.isLineupVisible(m, isCap);
+            const assigned = cardLineupVisible ? M.getAssignedPlayerIds(m).size : 0;
+            const cardConflicts = isCap && filter === "upcoming"
+              ? M.getLineupAvailabilityConflicts(m, store.state.players, store.state.availability)
+              : null;
+            const cardHardConflicts = cardConflicts ? cardConflicts.unavailable.length + cardConflicts.inactive.length : 0;
             let yes = 0;
             players.forEach((p) => {
               const av = store.state.availability[`${m.id}_${p.id}`];
@@ -1536,6 +1632,8 @@
                       <span class="match-opponent">vs ${esc(m.opponent)}</span>
                       <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
                       ${m.status === "rained_out" ? `<span class="badge badge-needs-score">Rained Out</span>` : ""}
+                      ${isCap && m.lineupPublished === false && m.status !== "completed" ? `<span class="badge badge-tie">Draft Lineup</span>` : ""}
+                      ${cardHardConflicts > 0 ? `<span class="badge badge-loss">⚠️ ${cardHardConflicts} Lineup Conflict</span>` : ""}
                       ${myCourt ? `<span class="badge badge-ntrp">Playing ${esc(M.formatCourtLabel(myCourt.key))}</span>` : ""}
                       ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
                       ${needsScore ? `<span class="badge badge-needs-score">Needs Score</span>` : ""}
@@ -1562,7 +1660,7 @@
                     </div>
                     <div class="unified-match-stats">
                       <span>✅ ${yes} yes</span>
-                      <span>🎾 Lineup ${assigned}/${needed}</span>
+                      <span>🎾 Lineup ${cardLineupVisible ? `${assigned}/${needed}` : "Draft"}</span>
                       ${
                         isCap && cardNotesCount > 0
                           ? `<button type="button" class="badge badge-notes-link" data-open-match="${esc(m.id)}|availability">📝 ${cardNotesCount} note${cardNotesCount === 1 ? "" : "s"}</button>`
@@ -1715,6 +1813,7 @@
       `;
     } else if (ui.matchSubTab === "scores") {
       const courtScores = match.courtScores || {};
+      const lineupVisible = M.isLineupVisible(match, isCap);
       const myCourt = meId ? getPlayerCourtInMatch(match, meId) : null;
       const orderedSlots = matchEval.slots.slice().sort((a, b) => {
         const aMine = myCourt && myCourt.key === a.key ? -1 : 0;
@@ -1723,9 +1822,9 @@
       });
       const courtRowsHtml = orderedSlots
         .map((slot) => {
-          const isDefLine = M.isCourtDefaulted(match, slot.key);
+          const isDefLine = lineupVisible && M.isCourtDefaulted(match, slot.key);
           const isMyCourt = Boolean(myCourt && myCourt.key === slot.key);
-          const pids = (match.lineup && match.lineup[slot.key]) || [];
+          const pids = lineupVisible ? ((match.lineup && match.lineup[slot.key]) || []) : [];
           const assignedNames = isDefLine
             ? []
             : pids
@@ -1837,6 +1936,20 @@
           <button type="button" class="btn btn-volt" id="btnSaveScorecardBottom">✓ Save Scorecard</button>
         </div>
       `;
+    } else if (!M.isLineupVisible(match, isCap)) {
+      subBodyHtml = `
+        <div class="callout" style="text-align:center;padding:28px 18px">
+          <div style="font-size:1.8rem;margin-bottom:6px">📝</div>
+          <div style="font-weight:800;font-size:1.02rem;color:var(--navy-900);margin-bottom:4px">Lineup in Draft</div>
+          <div style="color:var(--ink-500);max-width:460px;margin:0 auto 14px">
+            Your captain is still finalizing court pairings for <strong>vs ${esc(match.opponent)}</strong>. Make sure your availability is marked — courts will appear here once published!
+          </div>
+          <div class="btn-row" style="justify-content:center">
+            <button type="button" class="btn btn-sm btn-primary" data-match-sub="availability">Check Availability</button>
+            <button type="button" class="btn btn-sm" id="btnUnlockFromLineup">🔒 Captain Login</button>
+          </div>
+        </div>
+      `;
     } else {
       // Lineup sub-tab
       const playerStatsMap = new Map();
@@ -1846,12 +1959,56 @@
       const hasFinishedSeasonMatches = matches.some(
         (m) => m.status === "completed" || M.evaluateMatchScore(m, season).courtsRecorded > 0
       );
+      const conflicts = M.getLineupAvailabilityConflicts(match, allPlayers, store.state.availability);
+      const isDraft = match.lineupPublished === false && match.status !== "completed";
 
       let confirmedCount = 0;
       assignedSet.forEach((pid) => {
         const av = store.state.availability[`${match.id}_${pid}`];
         if (av && av.confirmed === true) confirmedCount++;
       });
+
+      const publishBarHtml =
+        isCap && match.status !== "completed"
+          ? `<div class="lineup-publish-bar ${isDraft ? "is-draft" : ""}">
+              <div>
+                <strong>${isDraft ? "📝 Draft Lineup (Hidden from Teammates)" : "📢 Lineup Published to Team"}</strong>
+                <div style="font-size:0.78rem;opacity:0.9;margin-top:1px">
+                  ${isDraft ? "Tinker freely with pairings — teammates only see courts after you publish." : "Teammates can view their court assignments and tap to confirm their spot."}
+                </div>
+              </div>
+              <div class="btn-row">
+                ${
+                  isDraft
+                    ? `<button type="button" class="btn btn-sm btn-primary" id="btnTogglePublishLineup">📢 Publish Lineup</button>
+                       <button type="button" class="btn btn-sm btn-volt" id="btnPublishAndTextLineup">📢 Publish &amp; Text</button>`
+                    : `<button type="button" class="btn btn-sm" id="btnTogglePublishLineup">📝 Switch to Draft (Hide)</button>`
+                }
+              </div>
+            </div>`
+          : "";
+
+      let conflictBannerHtml = "";
+      if (conflicts.total > 0 && match.status !== "completed") {
+        const hardItems = [...conflicts.unavailable, ...conflicts.inactive];
+        const maybeItems = conflicts.maybe;
+        const lines = [];
+        if (hardItems.length) {
+          lines.push(
+            `⚠️ <strong>Lineup Conflict:</strong> ${hardItems
+              .map((c) => `<strong>${esc(c.name)}</strong> (${esc(c.slotKey)} — ${esc(c.label)})`)
+              .join(", ")} — swap in an available sub so you don't forfeit a line!`
+          );
+        }
+        if (maybeItems.length) {
+          lines.push(
+            `🤔 <strong>Heads-up:</strong> ${maybeItems
+              .map((c) => `<strong>${esc(c.name)}</strong> (${esc(c.slotKey)})`)
+              .join(", ")} marked <strong>Maybe</strong>.`
+          );
+        }
+        conflictBannerHtml = `<div class="lineup-conflict-banner ${hardItems.length === 0 ? "is-maybe-only" : ""}">${lines.join("<br/>")}</div>`;
+      }
 
       // Collect all player availability notes for this match (including players already assigned to courts!)
       const statusLabelShort = { available: "Yes", maybe: "Maybe", unavailable: "No", pending: "Pending" };
@@ -1902,6 +2059,14 @@
       };
 
       const buildSelectHtml = (slotKey, idx, currentPlayerId) => {
+        const conflict = currentPlayerId ? conflicts.byPlayerId[currentPlayerId] : null;
+        const conflictCls = conflict
+          ? (conflict.type === "maybe" ? "has-conflict-maybe" : "has-conflict-unavail")
+          : "";
+        const inactiveAssignedOption =
+          currentPlayerId && byId[currentPlayerId] && byId[currentPlayerId].active === false
+            ? `<option value="${esc(currentPlayerId)}" selected>${esc(byId[currentPlayerId].name)} [Inactive — Replace]</option>`
+            : "";
         const optionsHtml = groupOrder
           .map((grp) => {
             const items = groupedPlayers[grp];
@@ -1927,10 +2092,11 @@
           .join("");
 
         return `
-          <select class="slot-select ${currentPlayerId ? "filled" : ""}"
+          <select class="slot-select ${currentPlayerId ? "filled" : ""} ${conflictCls}"
             aria-label="${esc(slotKey)} Player ${idx + 1}"
             data-lineup-slot="${esc(slotKey)}|${idx}">
             <option value="">— Select Player ${idx + 1} —</option>
+            ${inactiveAssignedOption}
             ${optionsHtml}
           </select>`;
       };
@@ -1949,27 +2115,34 @@
           } else {
             for (let i = 0; i < slot.size; i++) {
               const pid = assignedArr[i] || "";
-              const p = players.find((x) => x.id === pid);
+              const p = byId[pid] || null;
               const av = pid ? store.state.availability[`${match.id}_${pid}`] : null;
               const isConf = Boolean(av && av.confirmed === true);
+              const conflict = pid ? conflicts.byPlayerId[pid] : null;
               if (isCap) {
                 inner += buildSelectHtml(slot.key, i, pid);
               } else {
                 inner += `<div class="slot-readonly">
                   <span>${p ? esc(p.name) : '<span style="color:var(--ink-400)">TBD</span>'}</span>
                   <span style="display:inline-flex;align-items:center;gap:6px">
+                    ${conflict ? `<span class="conflict-pill ${conflict.type === "maybe" ? "is-maybe" : ""}">⚠️ ${esc(conflict.label)}</span>` : ""}
                     ${p && isConf ? `<span class="confirm-pill is-confirmed">✓ Confirmed</span>` : ""}
                     ${p ? formatRecordBadgeHtml(recordsById[p.id]) : ""}
                   </span>
                 </div>`;
               }
               if (p) {
+                const first = p.name.split(" ")[0];
+                if (conflict && isCap) {
+                  confirmPills.push(
+                    `<span class="conflict-pill ${conflict.type === "maybe" ? "is-maybe" : ""}">⚠️ ${esc(first)}: ${esc(conflict.label)}</span>`
+                  );
+                }
                 if (p.id === meId) {
                   confirmPills.push(
                     `<button type="button" class="btn-confirm-spot btn-confirm-sm ${isConf ? "is-confirmed" : ""}" data-confirm-spot="${esc(match.id)}|${esc(p.id)}">${isConf ? "✓ You Confirmed" : "✓ Confirm My Spot"}</button>`
                   );
-                } else if (isCap) {
-                  const first = p.name.split(" ")[0];
+                } else if (isCap && !conflict) {
                   confirmPills.push(
                     `<span class="confirm-pill ${isConf ? "is-confirmed" : "is-pending"}">${isConf ? `✓ ${esc(first)}` : `⏳ ${esc(first)}`}</span>`
                   );
@@ -2002,6 +2175,8 @@
       const availSubs = groupedPlayers.available.filter((x) => !assignedSet.has(x.player.id));
 
       subBodyHtml = `
+        ${publishBarHtml}
+        ${conflictBannerHtml}
         <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:14px">
           <span style="font-size:0.86rem;color:var(--ink-700)">
             <strong>${assignedSet.size}/${needed}</strong> spots filled${assignedSet.size > 0 ? ` • <strong style="color:var(--green)">${confirmedCount} confirmed</strong>` : ""}${defaultedCount ? ` • ${defaultedCount} line${defaultedCount === 1 ? "" : "s"} defaulted` : ""}
@@ -2010,7 +2185,13 @@
             ${
               isCap
                 ? `<button type="button" class="btn btn-sm" id="btnFormatOverride">⚙️ Format</button>
-                   <button type="button" class="btn btn-sm" id="btnAutoFill">✨ Auto-Fill</button>
+                   <div class="autofill-group">
+                     <select id="autoFillModeSelect" class="select autofill-mode-select" aria-label="Auto-Fill strategy">
+                       <option value="fair" ${ui.autoFillMode === "fair" ? "selected" : ""}>Fair Rotation (Playoffs)</option>
+                       <option value="strongest" ${ui.autoFillMode === "strongest" ? "selected" : ""}>Strongest (Win % &amp; Pairs)</option>
+                     </select>
+                     <button type="button" class="btn btn-sm" id="btnAutoFill">✨ Auto-Fill</button>
+                   </div>
                    <button type="button" class="btn btn-sm btn-danger" id="btnClearLineup">Clear</button>`
                 : `<button type="button" class="btn btn-sm btn-primary" id="btnUnlockFromLineup">🔒 Unlock Captain Mode to Edit</button>`
             }
@@ -2128,7 +2309,7 @@
         <div class="match-center-bar">
           <div class="segmented" role="tablist" aria-label="Match sections">
             <button type="button" class="seg-btn ${ui.matchSubTab === "availability" ? "active" : ""}" data-match-sub="availability">📋 Availability (${groupedPlayers.available.length}/${needed})</button>
-            <button type="button" class="seg-btn ${ui.matchSubTab === "lineup" ? "active" : ""}" data-match-sub="lineup">🎾 Lineup (${assignedSet.size}/${needed})</button>
+            <button type="button" class="seg-btn ${ui.matchSubTab === "lineup" ? "active" : ""}" data-match-sub="lineup">🎾 Lineup (${M.isLineupVisible(match, isCap) ? `${assignedSet.size}/${needed}` : "Draft"})</button>
             <button type="button" class="seg-btn ${ui.matchSubTab === "scores" ? "active" : ""}" data-match-sub="scores">🏆 Scorecard</button>
           </div>
           ${
@@ -2142,6 +2323,47 @@
         </div>
 
         ${captainChecklistHtml}
+
+        ${
+          isCap
+            ? (() => {
+                const oppHist = M.getOpponentHistory(match, store.state.matches, store.state.seasons, store.state.players);
+                const pastHtml = oppHist.pastMeetings.length
+                  ? oppHist.pastMeetings
+                      .slice(0, 2)
+                      .map((pm) => {
+                        const resCls = pm.result === "win" ? "badge-win" : pm.result === "loss" ? "badge-loss" : "badge-tie";
+                        const chips = pm.lines
+                          .map(
+                            (ln) =>
+                              `<span class="rematch-line-chip ${ln.outcome === "win" ? "is-win" : ln.outcome === "loss" ? "is-loss" : ""}"><strong>${esc(ln.court)}:</strong> ${esc(ln.names)}${esc(ln.oppNames)} (${esc(ln.scoreText)})</span>`
+                          )
+                          .join("");
+                        return `<div class="rematch-meeting-box">
+                          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+                            <strong>Last Meeting: ${esc(M.formatMatchDate(pm.date))} (${esc(pm.homeAway)})</strong>
+                            <span class="badge ${resCls}">${esc(pm.teamScore)}</span>
+                          </div>
+                          ${chips ? `<div class="rematch-lines">${chips}</div>` : ""}
+                        </div>`;
+                      })
+                      .join("")
+                  : "";
+                const priorNotesHtml = oppHist.priorScoutingNotes.length
+                  ? `<div style="font-size:0.8rem;color:var(--ink-700)"><strong>Prior Scouting Note (${esc(M.formatMatchDate(oppHist.priorScoutingNotes[0].date))}):</strong> ${esc(oppHist.priorScoutingNotes[0].note)}</div>`
+                  : "";
+                return `<div class="scouting-card">
+                  <div class="scouting-head">
+                    <span>🔍 Captain Scouting &amp; Rematch History vs ${esc(match.opponent)} <span style="font-weight:600;color:var(--ink-500)">(Private to Captains)</span></span>
+                    <button type="button" class="btn btn-sm" id="btnSaveScoutingNotes">Save Scouting Note</button>
+                  </div>
+                  ${pastHtml}
+                  ${priorNotesHtml}
+                  <input id="scoutingNotesInput" class="input" maxlength="600" placeholder="Private scouting note on ${esc(match.opponent)} (e.g., 1D poaches heavily, court glare, strong 1S)..." value="${esc(match.scoutingNotes || "")}" />
+                </div>`;
+              })()
+            : ""
+        }
 
         ${match.notes ? `<div class="callout" style="margin-bottom:14px">📝 <strong>Match Notes:</strong> ${esc(match.notes)}</div>` : ""}
 
@@ -2197,10 +2419,12 @@
           .map((r) => {
             const total = r.wins + r.losses;
             const pct = total ? Math.round((r.wins / total) * 100) : 0;
+            const courtBreakdown = M.formatCourtBreakdown(r.byCourt);
             return `
               <tr>
                 <td>
                   <div style="font-weight:700">${esc(r.name)}</div>
+                  ${courtBreakdown ? `<div class="court-breakdown-sub tabular">${esc(courtBreakdown)}</div>` : ""}
                 </td>
                 <td class="tabular" style="font-weight:800;color:${r.wins >= r.losses ? "var(--green)" : "var(--red)"}">${r.wins}-${r.losses}</td>
                 <td class="tabular">${pct}%</td>
@@ -2328,8 +2552,18 @@
     const meId = ui.session.currentPlayerId;
     const q = ui.rosterSearch.trim().toLowerCase();
 
+    const inactiveCount = store.state.players.filter((p) => p.active === false).length;
+    if (ui.rosterFilter === "inactive" && inactiveCount === 0) {
+      ui.rosterFilter = "all";
+    }
+
     const filtered = store.state.players
       .filter((p) => {
+        const isInactive = p.active === false;
+        if (ui.rosterFilter === "inactive") {
+          return isInactive && (!q || p.name.toLowerCase().includes(q));
+        }
+        if (isInactive && !q) return false;
         if (q && !p.name.toLowerCase().includes(q)) return false;
         if (ui.rosterFilter === "singles") return p.preferredCourt === "Singles" || p.preferredCourt === "Both";
         if (ui.rosterFilter === "doubles") return p.preferredCourt === "Doubles" || p.preferredCourt === "Both";
@@ -2364,14 +2598,16 @@
               </div>
             </div>`
           : "";
+        const isInactive = p.active === false;
         return `
-          <div class="player-card ${isMe ? "is-me" : ""}">
+          <div class="player-card ${isMe ? "is-me" : ""} ${isInactive ? "is-inactive" : ""}">
             <div class="player-card-head">
               <div>
                 <div class="player-name">
                   ${esc(p.name)}
                   ${isMe ? `<span class="badge badge-ntrp" style="margin-left:5px">You</span>` : ""}
                   ${p.isCaptain ? `<span class="badge badge-captain" style="margin-left:5px">Captain</span>` : ""}
+                  ${isInactive ? `<span class="badge badge-loss" style="margin-left:5px">Inactive</span>` : ""}
                 </div>
                 <div style="font-size:0.8rem;color:var(--ink-500);margin-top:2px">
                   Prefers: <strong>${esc(curPref)}</strong>${p.cityState ? ` • ${esc(p.cityState)}` : ""}
@@ -2454,6 +2690,7 @@
             <button type="button" class="seg-btn ${ui.rosterFilter === "singles" ? "active" : ""}" data-rfilter="singles">Singles</button>
             <button type="button" class="seg-btn ${ui.rosterFilter === "doubles" ? "active" : ""}" data-rfilter="doubles">Doubles</button>
             <button type="button" class="seg-btn ${ui.rosterFilter === "captains" ? "active" : ""}" data-rfilter="captains">Captains</button>
+            ${inactiveCount > 0 ? `<button type="button" class="seg-btn ${ui.rosterFilter === "inactive" ? "active" : ""}" data-rfilter="inactive">Inactive (${inactiveCount})</button>` : ""}
           </div>
         </div>
 
@@ -2896,6 +3133,10 @@
               <label for="cfgTeamNotice">Pinned Team Notice on Schedule (optional, max 280 chars)</label>
               <textarea id="cfgTeamNotice" class="textarea" rows="2" maxlength="280" placeholder="e.g., Gate code 4821 — Doubles starts at 6:00 PM, Singles at 7:30 PM" ${isCap ? "" : "disabled"}>${esc(store.state.team.teamNotice || "")}</textarea>
             </div>
+            <div class="form-field full">
+              <label for="cfgCaptainPhone">Captain Phone for Teammate "Text Captain" Replies (optional — visible to teammates)</label>
+              <input id="cfgCaptainPhone" class="input" type="tel" maxlength="30" value="${esc(store.state.team.captainContactPhone || "")}" placeholder="Leave blank to keep private, or enter (555) 123-4567" ${isCap ? "" : "disabled"} />
+            </div>
             ${
               isCap
                 ? `<div class="form-field full btn-row">
@@ -3075,9 +3316,12 @@
             if (!res) return;
             markMatchSaved(matchId);
             closeDialog();
-            const capPhones = store.state.players
-              .filter((p) => p.active !== false && p.isCaptain && p.phone)
-              .map((p) => p.phone);
+            const optInCapPhone = String((store.state.team && store.state.team.captainContactPhone) || "").trim();
+            const capPhones = optInCapPhone
+              ? [optInCapPhone]
+              : store.state.players
+                  .filter((p) => p.active !== false && p.isCaptain && p.phone)
+                  .map((p) => p.phone);
             const statusText =
               res.status === "available"
                 ? "Available"
@@ -3091,7 +3335,7 @@
             ];
             if (res.note) msgParts.push(res.note);
             const smsUrl = MSG.buildSmsUri(capPhones, msgParts.join(" "), `${M.formatMatchDate(match.date)} vs ${match.opponent}`);
-            showToast("Saved! Opening Messages app...");
+            showToast(capPhones.length ? "Saved! Opening text to your captain..." : "Availability saved! Choose your captain in Messages to send.");
             global.location.href = smsUrl;
           });
         }
@@ -3280,9 +3524,12 @@
            <label for="pCity">City, State</label>
            <input id="pCity" class="input" value="${esc(p.cityState || "")}" placeholder="City, ST" />
          </div>
-         <div class="form-field" style="justify-content:center">
-           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:18px">
+         <div class="form-field" style="justify-content:center;gap:8px">
+           <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:8px">
              <input id="pIsCap" type="checkbox" ${p.isCaptain ? "checked" : ""} /> Captain / Co-Captain
+           </label>
+           <label style="display:flex;align-items:center;gap:8px;cursor:pointer">
+             <input id="pActive" type="checkbox" ${p.active !== false ? "checked" : ""} /> Active this season (uncheck if injured)
            </label>
          </div>
          <div class="form-field full">
@@ -3322,6 +3569,7 @@
                 phone: body.querySelector("#pPhone").value.trim(),
                 cityState: body.querySelector("#pCity").value.trim(),
                 isCaptain: body.querySelector("#pIsCap").checked,
+                active: body.querySelector("#pActive").checked,
                 notes: body.querySelector("#pNotes").value.trim()
               }),
             "Could not save player"
@@ -3381,13 +3629,30 @@
            <label for="sTlUrl">USTA TennisLink Page URL (optional per-season override)</label>
            <input id="sTlUrl" class="input" type="url" value="${esc(s.tennisLinkUrl || "")}" placeholder="https://tennislink.usta.com/..." />
          </div>
-         <div class="form-field full btn-row" style="justify-content:flex-end">
-           <button type="button" class="btn" data-close-dlg>Cancel</button>
-           <button type="submit" class="btn btn-primary">Save Season</button>
+         <div class="form-field full btn-row" style="justify-content:space-between">
+           <div>${existing && store.state.seasons.length > 1 ? `<button type="button" class="btn btn-danger btn-sm" id="btnDelSeason">Delete Season</button>` : ""}</div>
+           <div class="btn-row">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="submit" class="btn btn-primary">Save Season</button>
+           </div>
          </div>
        </form>`,
       (body) => {
         body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+        const delSeasonBtn = body.querySelector("#btnDelSeason");
+        if (delSeasonBtn && existing) {
+          delSeasonBtn.addEventListener("click", async () => {
+            const seasonMatchCount = store.state.matches.filter((m) => m.seasonId === s.id).length;
+            if (!global.confirm(`Delete season "${s.name}" and its ${seasonMatchCount} match${seasonMatchCount === 1 ? "" : "es"}?`)) return;
+            const ok = await runSave(() => store.deleteSeason(s.id), "Could not delete season");
+            if (!ok) return;
+            ui.selectedMatchId = "";
+            ui.scoreMatchId = "";
+            ui.msgMatchId = "";
+            closeDialog();
+            showToast(`Deleted season "${s.name}"`);
+          });
+        }
         const typeSel = body.querySelector("#sType");
         const sIn = body.querySelector("#sSingles");
         const dIn = body.querySelector("#sDoubles");
@@ -3400,20 +3665,25 @@
         });
         body.querySelector("#seasonForm").addEventListener("submit", async (e) => {
           e.preventDefault();
+          const rawS = parseInt(sIn.value, 10);
+          const rawD = parseInt(dIn.value, 10);
           const saved = {
             ...s,
             name: body.querySelector("#sName").value.trim(),
             seasonType: typeSel.value,
-            singlesCount: parseInt(sIn.value, 10) || 0,
-            doublesCount: parseInt(dIn.value, 10) || 0,
+            singlesCount: Number.isFinite(rawS) ? rawS : 0,
+            doublesCount: Number.isFinite(rawD) ? rawD : 0,
             flight: body.querySelector("#sFlight").value.trim(),
             teamNumber: body.querySelector("#sTeamNum").value.trim(),
             tennisLinkUrl: body.querySelector("#sTlUrl").value.trim()
           };
-          await store.upsertSeason(saved);
-          if (!existing) {
-            await store.updateTeam({ activeSeasonId: saved.id });
-          }
+          const ok = await runSave(async () => {
+            await store.upsertSeason(saved);
+            if (!existing) {
+              await store.updateTeam({ activeSeasonId: saved.id });
+            }
+          }, "Could not save season");
+          if (!ok) return;
           closeDialog();
           showToast(existing ? "Season updated" : `Created ${saved.name}`);
         });
@@ -3447,15 +3717,22 @@
       (body) => {
         body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
         body.querySelector("#btnUseDefault").addEventListener("click", async () => {
-          await store.upsertMatch({ ...match, formatOverride: null });
+          const ok = await runSave(() => store.upsertMatch({ ...match, formatOverride: null }), "Could not update format");
+          if (!ok) return;
           closeDialog();
           showToast("Reverted to season default format");
         });
         body.querySelector("#fmtForm").addEventListener("submit", async (e) => {
           e.preventDefault();
-          const singlesCount = parseInt(body.querySelector("#fSingles").value, 10) || 0;
-          const doublesCount = parseInt(body.querySelector("#fDoubles").value, 10) || 0;
-          await store.upsertMatch({ ...match, formatOverride: { singlesCount, doublesCount } });
+          const rawS = parseInt(body.querySelector("#fSingles").value, 10);
+          const rawD = parseInt(body.querySelector("#fDoubles").value, 10);
+          const singlesCount = Number.isFinite(rawS) ? rawS : 0;
+          const doublesCount = Number.isFinite(rawD) ? rawD : 0;
+          const ok = await runSave(
+            () => store.upsertMatch({ ...match, formatOverride: { singlesCount, doublesCount } }),
+            "Could not update format"
+          );
+          if (!ok) return;
           closeDialog();
           showToast(`Match format set to ${singlesCount}S / ${doublesCount}D`);
         });
@@ -3822,6 +4099,7 @@
         renderAll();
         try {
           await store.openLocalDemo();
+          store.logAnalyticsEvent("demo_opened");
           syncSessionFromStore();
           ui.justCreatedTeam = false;
           ui.skippedWelcome = true;
@@ -4270,55 +4548,99 @@
       });
     }
 
+    const togglePublishBtn = root.querySelector("#btnTogglePublishLineup");
+    if (togglePublishBtn) {
+      togglePublishBtn.addEventListener("click", async () => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        const nextPublished = match.lineupPublished === false ? true : false;
+        const ok = await runSave(
+          () => store.upsertMatch({ ...match, lineupPublished: nextPublished }),
+          "Could not update lineup visibility"
+        );
+        if (!ok) return;
+        store.logAnalyticsEvent("lineup_published", { published: nextPublished });
+        showToast(nextPublished ? "Lineup published! Teammates can now view & confirm courts." : "Switched to Draft — lineup hidden from teammates.");
+      });
+    }
+
+    const pubAndTextBtn = root.querySelector("#btnPublishAndTextLineup");
+    if (pubAndTextBtn) {
+      pubAndTextBtn.addEventListener("click", async () => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        const ok = await runSave(
+          () => store.upsertMatch({ ...match, lineupPublished: true }),
+          "Could not publish lineup"
+        );
+        if (!ok) return;
+        store.logAnalyticsEvent("lineup_published", { published: true, via_text: true });
+        ui.msgMatchId = match.id;
+        ui.msgAudience = "players";
+        ui.msgTemplateId = "lineup";
+        ui.activeTab = "messaging";
+        refreshMsgDraft();
+        renderAll();
+        scrollToTop();
+        showToast("Lineup published — review and send your lineup text!");
+      });
+    }
+
+    const scoutingInput = root.querySelector("#scoutingNotesInput");
+    const saveScoutingBtn = root.querySelector("#btnSaveScoutingNotes");
+    if (scoutingInput) {
+      const saveScouting = async (showSavedToast) => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
+        if (!match) return;
+        const val = scoutingInput.value.trim().slice(0, 600);
+        if (val === (match.scoutingNotes || "")) {
+          if (showSavedToast) showToast("Scouting note saved");
+          return;
+        }
+        const ok = await runSave(
+          () => store.upsertMatch({ ...match, scoutingNotes: val }),
+          "Could not save scouting note"
+        );
+        if (ok && showSavedToast) showToast(val ? "Scouting note saved (private to captains)" : "Scouting note cleared");
+      };
+      if (saveScoutingBtn) {
+        saveScoutingBtn.addEventListener("click", () => saveScouting(true));
+      }
+      scoutingInput.addEventListener("blur", () => saveScouting(false));
+    }
+
+    const autoFillModeSel = root.querySelector("#autoFillModeSelect");
+    if (autoFillModeSel) {
+      autoFillModeSel.addEventListener("change", () => {
+        ui.autoFillMode = autoFillModeSel.value === "strongest" ? "strongest" : "fair";
+      });
+    }
+
     const autoFillBtn = root.querySelector("#btnAutoFill");
     if (autoFillBtn) {
       autoFillBtn.addEventListener("click", async () => {
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
         const season = getActiveSeason();
-        const fmt = M.getMatchFormat(match, season);
-        const slots = M.getCourtSlots(fmt.singlesCount, fmt.doublesCount);
         const seasonMatches = getSeasonMatches();
-
-        const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
-        const used = M.getAssignedPlayerIds(match);
-
-        // Sort available unassigned players by fewest matches played first for fair rotation
-        const pool = store.state.players
-          .filter((p) => {
-            if (p.active === false || used.has(p.id)) return false;
-            const av = store.state.availability[`${match.id}_${p.id}`];
-            return av && av.status === "available";
-          })
-          .sort((a, b) => {
-            const sa = M.getPlayerSeasonStats(a.id, seasonMatches, store.state.availability).assigned;
-            const sb = M.getPlayerSeasonStats(b.id, seasonMatches, store.state.availability).assigned;
-            return sa - sb;
-          });
-
-        const pickPlayer = (courtType) => {
-          const prefIdx = pool.findIndex((p) =>
-            courtType === "singles" ? p.preferredCourt === "Singles" : p.preferredCourt === "Doubles"
-          );
-          if (prefIdx >= 0) return pool.splice(prefIdx, 1)[0];
-          const bothIdx = pool.findIndex((p) => p.preferredCourt === "Both");
-          if (bothIdx >= 0) return pool.splice(bothIdx, 1)[0];
-          return pool.shift() || null;
-        };
-
-        slots.forEach((slot) => {
-          if (M.isCourtDefaulted(match, slot.key)) return;
-          if (!Array.isArray(nextLineup[slot.key])) nextLineup[slot.key] = [];
-          for (let i = 0; i < slot.size; i++) {
-            if (!nextLineup[slot.key][i]) {
-              const p = pickPlayer(slot.type);
-              if (p) nextLineup[slot.key][i] = p.id;
-            }
-          }
+        const res = M.buildSmartAutoFillLineup({
+          match,
+          season,
+          seasonMatches,
+          players: store.state.players,
+          availabilityMap: store.state.availability,
+          mode: ui.autoFillMode
         });
-
-        await store.upsertMatch({ ...match, lineup: nextLineup });
-        showToast("Auto-filled open courts using available players (balanced by matches played)");
+        if (res.filledSpots === 0) {
+          showToast("No open courts or no unassigned available players left to fill.");
+          return;
+        }
+        const ok = await runSave(() => store.upsertMatch({ ...match, lineup: res.lineup }), "Could not auto-fill lineup");
+        if (!ok) return;
+        store.logAnalyticsEvent("auto_fill_used", { mode: ui.autoFillMode, filled_spots: res.filledSpots });
+        const modeLabel = ui.autoFillMode === "strongest" ? "Strongest Lineup" : "Fair Rotation";
+        const warnNote = res.warnings.length ? ` (Note: ${res.warnings[0]})` : "";
+        showToast(`Auto-filled ${res.filledSpots} spot${res.filledSpots === 1 ? "" : "s"} (${modeLabel})!${warnNote}`);
       });
     }
 
@@ -4518,11 +4840,18 @@
       const saveOppInline = async () => {
         const match = store.state.matches.find((m) => m.id === ui.msgMatchId);
         if (!match) return;
-        await store.upsertMatch({
-          ...match,
-          opposingCaptainName: oppNameIn.value.trim(),
-          opposingCaptainPhone: oppPhoneIn.value.trim()
-        });
+        const nextName = oppNameIn.value.trim();
+        const nextPhone = oppPhoneIn.value.trim();
+        if (nextName === (match.opposingCaptainName || "") && nextPhone === (match.opposingCaptainPhone || "")) return;
+        await runSave(
+          () =>
+            store.upsertMatch({
+              ...match,
+              opposingCaptainName: nextName,
+              opposingCaptainPhone: nextPhone
+            }),
+          "Could not save opposing captain contact"
+        );
       };
       oppNameIn.addEventListener("blur", saveOppInline);
       oppPhoneIn.addEventListener("blur", saveOppInline);
@@ -4574,6 +4903,7 @@
     if (copyMsgBtn) {
       copyMsgBtn.addEventListener("click", async () => {
         await MSG.copyToClipboard(ui.msgBody);
+        store.logAnalyticsEvent("message_copied", { audience: ui.msgAudience, template_id: ui.msgTemplateId });
         showToast("Message copied to clipboard!");
       });
     }
@@ -4585,6 +4915,7 @@
         const title = match
           ? `${M.formatMatchDate(match.date)} vs ${match.opponent}`
           : (store.state.team.name || "Team Message");
+        store.logAnalyticsEvent("message_shared", { audience: ui.msgAudience, template_id: ui.msgTemplateId });
         if (global.navigator && typeof global.navigator.share === "function") {
           try {
             await global.navigator.share({ title, text: ui.msgBody });
@@ -4595,6 +4926,13 @@
         }
         await MSG.copyToClipboard(ui.msgBody);
         showToast("Message copied! Paste into WhatsApp, GroupMe, or any app.");
+      });
+    }
+
+    const openSmsBtn = root.querySelector("#btnOpenSms");
+    if (openSmsBtn) {
+      openSmsBtn.addEventListener("click", () => {
+        store.logAnalyticsEvent("sms_opened", { audience: ui.msgAudience, template_id: ui.msgTemplateId });
       });
     }
 
@@ -4777,7 +5115,11 @@
     });
     root.querySelectorAll("[data-switch-season]").forEach((btn) => {
       btn.addEventListener("click", async () => {
-        await store.updateTeam({ activeSeasonId: btn.getAttribute("data-switch-season") });
+        const ok = await runSave(
+          () => store.updateTeam({ activeSeasonId: btn.getAttribute("data-switch-season") }),
+          "Could not switch season"
+        );
+        if (!ok) return;
         ui.selectedMatchId = "";
         ui.scoreMatchId = "";
         ui.msgMatchId = "";
@@ -4792,14 +5134,17 @@
         if (!ui.session.isCaptainUnlocked) return;
         const tlUrlInput = root.querySelector("#cfgTlUrl");
         const noticeInput = root.querySelector("#cfgTeamNotice");
+        const capPhoneInput = root.querySelector("#cfgCaptainPhone");
         const nextUrl = tlUrlInput ? tlUrlInput.value.trim() : (store.state.team.tennisLinkUrl || "");
         const nextNotice = noticeInput ? noticeInput.value.trim().slice(0, 280) : (store.state.team.teamNotice || "");
+        const nextCapPhone = capPhoneInput ? capPhoneInput.value.trim().slice(0, 30) : (store.state.team.captainContactPhone || "");
         const ok = await runSave(async () => {
           await store.updateTeam({
             name: root.querySelector("#cfgTeamName").value.trim() || "USTA Team",
             homeFacility: root.querySelector("#cfgHomeFacility").value.trim(),
             tennisLinkUrl: nextUrl,
-            teamNotice: nextNotice
+            teamNotice: nextNotice,
+            captainContactPhone: nextCapPhone
           });
           // Clear any stale/placeholder per-season override on the active season so the saved Team URL takes effect immediately
           const activeSeason = getActiveSeason();
@@ -5076,16 +5421,20 @@
       if (ev.courtsRecorded > 0 && nextStatus === "scheduled") {
         nextStatus = "completed";
       }
+      if (document.activeElement && typeof document.activeElement.blur === "function") {
+        document.activeElement.blur();
+      }
+      ui.scorecardDirty = false;
       try {
         await store.saveMatchScores(match.id, {
           courtScores,
           teamScore: ev.teamScore || "",
           status: nextStatus
         });
-        ui.scorecardDirty = false;
         store.logAnalyticsEvent("scorecard_saved", { match_status: nextStatus });
         showToast(ev.teamScore ? `Scorecard saved (${ev.teamScore})!` : "Scorecard saved!");
       } catch (err) {
+        ui.scorecardDirty = true;
         store.logAnalyticsEvent("app_error", { context: "save_scorecard", error_code: String((err && err.code) || "unknown").slice(0, 40) });
         showToast(`Could not save scorecard: ${err.message || err}`);
       }
@@ -5103,15 +5452,16 @@
         const match = getSeasonMatches().find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
         if (!global.confirm(`Clear all entered court scores for vs ${match.opponent}?`)) return;
+        ui.scorecardDirty = false;
         try {
           await store.saveMatchScores(match.id, {
             courtScores: {},
             teamScore: "",
             status: match.status === "completed" ? "scheduled" : match.status
           });
-          ui.scorecardDirty = false;
           showToast("Match scores cleared");
         } catch (err) {
+          ui.scorecardDirty = true;
           showToast(`Could not clear scores: ${err.message || err}`);
         }
       });
@@ -5136,12 +5486,50 @@
     }
   }
 
+  function isUserActivelyEditing() {
+    if (ui.activeTab === "lineup" && ui.matchSubTab === "scores" && ui.scorecardDirty) {
+      return true;
+    }
+    const active = document.activeElement;
+    if (!active) return false;
+    const protectedIds = new Set([
+      "msgComposerBody",
+      "scoutingNotesInput",
+      "oppCapNameInline",
+      "oppCapPhoneInline",
+      "tlPasteArea",
+      "cfgTeamName",
+      "cfgHomeFacility",
+      "cfgTlUrl",
+      "cfgTeamNotice",
+      "cfgCaptainPhone"
+    ]);
+    if (active.id && protectedIds.has(active.id)) return true;
+    if (active.classList && (active.classList.contains("score-num") || active.classList.contains("score-opp-input"))) {
+      return true;
+    }
+    return false;
+  }
+
   function renderAll() {
+    ui.pendingStoreRender = false;
     renderHeader();
     renderMain();
   }
 
   function bindGlobalControls() {
+    const mainEl = document.getElementById("mainContent");
+    if (mainEl && typeof mainEl.addEventListener === "function") {
+      mainEl.addEventListener("focusout", () => {
+        setTimeout(() => {
+          if (ui.pendingStoreRender && !ui.isLoading && !isUserActivelyEditing()) {
+            ui.pendingStoreRender = false;
+            renderMain();
+          }
+        }, 80);
+      });
+    }
+
     document.getElementById("dialogCloseBtn").addEventListener("click", closeDialog);
 
     document.querySelectorAll("[data-tab]").forEach((btn) => {
@@ -5224,7 +5612,14 @@
     bindGlobalControls();
     renderAll();
     store.subscribe(() => {
-      if (!ui.isLoading) renderAll();
+      if (ui.isLoading) return;
+      renderHeader();
+      if (isUserActivelyEditing()) {
+        ui.pendingStoreRender = true;
+        return;
+      }
+      ui.pendingStoreRender = false;
+      renderMain();
     });
     await store.init().catch((err) => {
       console.error("App init error:", err);

@@ -2756,6 +2756,168 @@ button {
   min-height: 42px;
 }
 
+/* Draft vs. Published Lineup Bar */
+.lineup-publish-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 11px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1.5px solid #B9DFC9;
+  background: #F1FAF5;
+  color: #0E5D38;
+  font-size: 0.86rem;
+}
+
+.lineup-publish-bar.is-draft {
+  border-color: #EBC67A;
+  background: #FFF8E8;
+  color: #6B3F00;
+}
+
+/* Lineup Availability Conflict Alerts */
+.lineup-conflict-banner {
+  padding: 12px 14px;
+  margin-bottom: 12px;
+  border-radius: 12px;
+  border: 1.5px solid #EEB2AF;
+  border-left: 5px solid var(--red);
+  background: #FFF5F5;
+  color: #7D1916;
+  font-size: 0.87rem;
+  line-height: 1.45;
+}
+
+.lineup-conflict-banner.is-maybe-only {
+  border-color: #EBC67A;
+  border-left-color: #C87A00;
+  background: #FFF9EB;
+  color: #6B3F00;
+}
+
+.slot-select.has-conflict-unavail {
+  border: 2px solid var(--red);
+  background: #FFF5F5;
+}
+
+.slot-select.has-conflict-maybe {
+  border: 2px solid #C87A00;
+  background: #FFFBEB;
+}
+
+.conflict-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  background: var(--red-bg);
+  color: var(--red);
+  border: 1px solid rgba(185, 43, 39, 0.3);
+}
+
+.conflict-pill.is-maybe {
+  background: var(--amber-bg);
+  color: #8A5300;
+  border-color: #EBC67A;
+}
+
+/* Smart Auto-Fill Inline Group */
+.autofill-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.autofill-mode-select {
+  width: auto;
+  min-height: 36px;
+  padding: 5px 10px;
+  font-size: 0.82rem;
+  font-weight: 700;
+}
+
+/* Opponent Scouting Notes & Rematch History */
+.scouting-card {
+  margin-bottom: 14px;
+  padding: 13px 15px;
+  border-radius: 12px;
+  border: 1px solid #C8DCF4;
+  background: #F6FAFF;
+  display: grid;
+  gap: 10px;
+}
+
+.scouting-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: var(--navy-900);
+}
+
+.rematch-meeting-box {
+  padding: 9px 11px;
+  border-radius: 9px;
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  line-height: 1.45;
+}
+
+.rematch-lines {
+  margin-top: 5px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.rematch-line-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  background: #F3F6FA;
+  border: 1px solid var(--border);
+  font-size: 0.77rem;
+  font-weight: 600;
+}
+
+.rematch-line-chip.is-win {
+  background: var(--green-bg);
+  border-color: #B4E6CE;
+  color: #0E5D38;
+}
+
+.rematch-line-chip.is-loss {
+  background: var(--red-bg);
+  border-color: rgba(185, 43, 39, 0.24);
+  color: var(--red);
+}
+
+/* Inactive Roster Card */
+.player-card.is-inactive {
+  opacity: 0.76;
+  background: #F7F9FC;
+  border-style: dashed;
+}
+
+.court-breakdown-sub {
+  font-size: 0.75rem;
+  color: var(--ink-500);
+  margin-top: 2px;
+}
+
 @media (max-width: 720px) {
   .landing-grid {
     grid-template-columns: minmax(0, 1fr);

@@ -16,6 +16,7 @@ rules_version = '2';
 //   - defaultPinHint: string (optional, 0..12 chars; "" once custom PIN is set, "1234" only in initial demo state)
 //   - pinSynced: bool (optional, true once the team's PIN hash has been synced to captain_pins; once true, legacy PIN initialization is permanently closed)
 //   - teamNotice: string (optional, 0..280 chars; pinned team announcement banner, captain-only editable)
+//   - captainContactPhone: string (optional, 0..30 chars; opt-in captain contact phone for team members, captain-only editable)
 //   - updatedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/captain_pins
@@ -49,6 +50,7 @@ rules_version = '2';
 //   - flight: string (required, 0..100 chars)
 //   - tennisLinkUrl: string (required, 0..300 chars)
 //   - createdAt: timestamp (required)
+//   - updatedAt: timestamp (optional)
 //
 // Subcollection: teams/{teamId}/players (Non-PII roster info only)
 // Document ID: {playerId}
@@ -88,14 +90,16 @@ rules_version = '2';
 //   - ballsAssignedTo: string (optional, 0..80 chars; player name/label bringing match balls, captain-only editable)
 //   - formatOverride: map or null (optional override with singlesCount/doublesCount)
 //   - lineup: map (required, <= 12 court keys)
+//   - lineupPublished: bool (optional; false when saved as a draft lineup, true when published; captain-only editable)
 //   - courtScores: map (optional, <= 12 court keys 1S..6S/1D..6D -> map with <= 8 fields: opponents, s1Us..s3Them, outcome)
 //   - captainChecklist: map or null (optional, <= 4 keys: oppConfirmed, lineupSent, lineupsExchanged, scoresPosted -> bool; captain-only editable)
 //   - updatedAt: timestamp (required)
 //
-// Subcollection: teams/{teamId}/match_contacts (Captain-only PII)
+// Subcollection: teams/{teamId}/match_contacts (Captain-only PII & scouting notes)
 // Document ID: {matchId}
 // Fields:
 //   - opposingCaptainPhone: string (required, 0..30 chars)
+//   - scoutingNotes: string (optional, 0..600 chars; captain-only opponent scouting notes)
 //   - updatedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/availability
@@ -244,7 +248,7 @@ service cloud.firestore {
     // ---- Domain Validators (called on BOTH create and update) ----
 
     function isValidTeam(data) {
-      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'defaultPinHint', 'pinSynced', 'teamNotice', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'defaultPinHint', 'pinSynced', 'teamNotice', 'captainContactPhone', 'updatedAt']) &&
         hasRequiredFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'updatedAt']) &&
         isValidString(data.name, 1, 80) &&
         isValidString(data.homeFacility, 0, 120) &&
@@ -258,6 +262,7 @@ service cloud.firestore {
         (!('defaultPinHint' in data) || isValidString(data.defaultPinHint, 0, 12)) &&
         (!('pinSynced' in data) || data.pinSynced is bool) &&
         (!('teamNotice' in data) || isValidMaxString(data.teamNotice, 280)) &&
+        (!('captainContactPhone' in data) || isValidMaxString(data.captainContactPhone, 30)) &&
         data.updatedAt is timestamp;
     }
 
@@ -286,7 +291,7 @@ service cloud.firestore {
     }
 
     function isValidSeason(data) {
-      return hasOnlyAllowedFields(['name', 'seasonType', 'singlesCount', 'doublesCount', 'teamNumber', 'flight', 'tennisLinkUrl', 'createdAt']) &&
+      return hasOnlyAllowedFields(['name', 'seasonType', 'singlesCount', 'doublesCount', 'teamNumber', 'flight', 'tennisLinkUrl', 'createdAt', 'updatedAt']) &&
         hasRequiredFields(['name', 'seasonType', 'singlesCount', 'doublesCount', 'teamNumber', 'flight', 'tennisLinkUrl', 'createdAt']) &&
         isValidString(data.name, 1, 80) &&
         data.seasonType in ['winter', 'spring', 'summer', 'fall', 'custom'] &&
@@ -295,7 +300,8 @@ service cloud.firestore {
         isValidString(data.teamNumber, 0, 30) &&
         isValidString(data.flight, 0, 100) &&
         isValidOptionalUrl(data.tennisLinkUrl) &&
-        data.createdAt is timestamp;
+        data.createdAt is timestamp &&
+        (!('updatedAt' in data) || data.updatedAt is timestamp);
     }
 
     function isValidPlayer(data) {
@@ -374,7 +380,7 @@ service cloud.firestore {
     function isValidMatch(data) {
       let d = data;
       let k = d.keys();
-      return k.hasOnly(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'ballsAssignedTo', 'formatOverride', 'lineup', 'courtScores', 'captainChecklist', 'updatedAt']) &&
+      return k.hasOnly(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'ballsAssignedTo', 'formatOverride', 'lineup', 'lineupPublished', 'courtScores', 'captainChecklist', 'updatedAt']) &&
         k.hasAll(['seasonId', 'matchNumber', 'date', 'time', 'opponent', 'homeAway', 'location', 'address', 'opposingCaptainName', 'status', 'teamScore', 'notes', 'formatOverride', 'lineup', 'updatedAt']) &&
         isValidString(d.seasonId, 1, 64) &&
         isValidMaxString(d.matchNumber, 30) &&
@@ -391,15 +397,17 @@ service cloud.firestore {
         (!('ballsAssignedTo' in d) || isValidMaxString(d.ballsAssignedTo, 80)) &&
         isValidFormatOverride(d.formatOverride) &&
         d.lineup is map && d.lineup.size() <= 12 &&
+        (!('lineupPublished' in d) || d.lineupPublished is bool) &&
         (!('courtScores' in d) || isValidCourtScores(d.courtScores)) &&
         (!('captainChecklist' in d) || isValidCaptainChecklist(d.captainChecklist)) &&
         d.updatedAt is timestamp;
     }
 
     function isValidMatchContact(data) {
-      return hasOnlyAllowedFields(['opposingCaptainPhone', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['opposingCaptainPhone', 'scoutingNotes', 'updatedAt']) &&
         hasRequiredFields(['opposingCaptainPhone', 'updatedAt']) &&
         isValidString(data.opposingCaptainPhone, 0, 30) &&
+        (!('scoutingNotes' in data) || isValidMaxString(data.scoutingNotes, 600)) &&
         data.updatedAt is timestamp;
     }
 
@@ -525,7 +533,7 @@ service cloud.firestore {
         allow delete: if isTeamCaptain(teamId);
       }
 
-      // Strictly isolate opposing captain phone numbers to captains only
+      // Strictly isolate opposing captain phone numbers and opponent scouting notes to captains only
       match /match_contacts/{matchId} {
         allow read: if isTeamCaptain(teamId);
         allow create, update: if isTeamCaptain(teamId) && isValidMatchContact(request.resource.data);

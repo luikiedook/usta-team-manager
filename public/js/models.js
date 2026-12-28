@@ -271,6 +271,49 @@
     };
   }
 
+  function isLineupVisible(match, isCaptainUnlocked) {
+    if (isCaptainUnlocked) return true;
+    if (!match) return true;
+    if (match.status === "completed") return true;
+    return match.lineupPublished !== false;
+  }
+
+  function getLineupAvailabilityConflicts(match, players, availabilityMap) {
+    const result = { unavailable: [], maybe: [], inactive: [], total: 0, byPlayerId: {} };
+    if (!match || !match.lineup) return result;
+    const byId = Object.fromEntries((players || []).map((p) => [p.id, p]));
+    const avail = availabilityMap || {};
+
+    Object.entries(match.lineup).forEach(([slotKey, arr]) => {
+      if (!Array.isArray(arr) || arr.includes(DEFAULT_LINE_MARKER)) return;
+      arr.forEach((pid) => {
+        if (!pid || pid === DEFAULT_LINE_MARKER || result.byPlayerId[pid]) return;
+        const player = byId[pid];
+        if (!player) return;
+        if (player.active === false) {
+          const item = { playerId: pid, name: player.name, slotKey, type: "inactive", label: "Inactive" };
+          result.inactive.push(item);
+          result.byPlayerId[pid] = item;
+          return;
+        }
+        const av = avail[`${match.id}_${pid}`];
+        const st = av ? av.status : "pending";
+        if (st === "unavailable") {
+          const item = { playerId: pid, name: player.name, slotKey, type: "unavailable", label: "Marked No" };
+          result.unavailable.push(item);
+          result.byPlayerId[pid] = item;
+        } else if (st === "maybe") {
+          const item = { playerId: pid, name: player.name, slotKey, type: "maybe", label: "Marked Maybe" };
+          result.maybe.push(item);
+          result.byPlayerId[pid] = item;
+        }
+      });
+    });
+
+    result.total = result.unavailable.length + result.maybe.length + result.inactive.length;
+    return result;
+  }
+
   function isCourtDefaulted(match, slotKey) {
     const arr = match && match.lineup && match.lineup[slotKey];
     return Array.isArray(arr) && arr.includes(DEFAULT_LINE_MARKER);
@@ -601,7 +644,8 @@
         doublesW: 0,
         doublesL: 0,
         setsW: 0,
-        setsL: 0
+        setsL: 0,
+        byCourt: {}
       };
     });
 
@@ -631,12 +675,17 @@
         pids.forEach((pid) => {
           if (!pid || !pMap[pid]) return;
           const rec = pMap[pid];
+          if (!rec.byCourt[slot.key]) {
+            rec.byCourt[slot.key] = { wins: 0, losses: 0 };
+          }
           if (cEv.outcome === "win") {
             rec.wins += 1;
+            rec.byCourt[slot.key].wins += 1;
             if (slot.type === "singles") rec.singlesW += 1;
             else rec.doublesW += 1;
           } else {
             rec.losses += 1;
+            rec.byCourt[slot.key].losses += 1;
             if (slot.type === "singles") rec.singlesL += 1;
             else rec.doublesL += 1;
           }
@@ -706,6 +755,236 @@
       playerRecordsById: pMap,
       doublesPairs
     };
+  }
+
+  function formatCourtBreakdown(byCourt) {
+    if (!byCourt || typeof byCourt !== "object") return "";
+    const keys = Object.keys(byCourt).sort((a, b) => {
+      const aS = a.endsWith("S") ? 0 : 1;
+      const bS = b.endsWith("S") ? 0 : 1;
+      if (aS !== bS) return aS - bS;
+      return parseInt(a, 10) - parseInt(b, 10);
+    });
+    return keys
+      .map((k) => `${k} ${byCourt[k].wins}-${byCourt[k].losses}`)
+      .join(" • ");
+  }
+
+  function buildSmartAutoFillLineup({ match, season, seasonMatches, players, availabilityMap, mode }) {
+    const fillMode = mode === "strongest" ? "strongest" : "fair";
+    const fmt = getMatchFormat(match, season);
+    const slots = getCourtSlots(fmt.singlesCount, fmt.doublesCount);
+    const nextLineup = JSON.parse(JSON.stringify((match && match.lineup) || {}));
+    const used = getAssignedPlayerIds(match);
+    const avail = availabilityMap || {};
+    const warnings = [];
+    let filledSpots = 0;
+
+    const summary = getSeasonScoreSummary(seasonMatches || [], season, players || []);
+    const statsById = {};
+    (players || []).forEach((p) => {
+      statsById[p.id] = getPlayerSeasonStats(p.id, seasonMatches || [], avail, season);
+    });
+    const hasFinished = (seasonMatches || []).some(
+      (m) => m.status === "completed" || evaluateMatchScore(m, season).courtsRecorded > 0
+    );
+
+    const singlesScore = (p) => {
+      const r = summary.playerRecordsById[p.id];
+      const overall = r ? (r.wins + 1) / (r.wins + r.losses + 2) : 0.5;
+      const sRate = r ? (r.singlesW + 0.5) / (r.singlesW + r.singlesL + 1) : 0.5;
+      return sRate * 0.65 + overall * 0.35;
+    };
+
+    const doublesScore = (p) => {
+      const r = summary.playerRecordsById[p.id];
+      const overall = r ? (r.wins + 1) / (r.wins + r.losses + 2) : 0.5;
+      const dRate = r ? (r.doublesW + 0.5) / (r.doublesW + r.doublesL + 1) : 0.5;
+      return dRate * 0.65 + overall * 0.35;
+    };
+
+    const pool = (players || [])
+      .filter((p) => {
+        if (p.active === false || used.has(p.id)) return false;
+        const av = avail[`${match.id}_${p.id}`];
+        return av && av.status === "available";
+      })
+      .slice();
+
+    const sortPoolFor = (courtType) => {
+      pool.sort((a, b) => {
+        if (fillMode === "strongest") {
+          const diff = courtType === "singles" ? singlesScore(b) - singlesScore(a) : doublesScore(b) - doublesScore(a);
+          if (Math.abs(diff) > 1e-6) return diff;
+        } else {
+          const sa = statsById[a.id] || { assigned: 0, playoffEligible: true };
+          const sb = statsById[b.id] || { assigned: 0, playoffEligible: true };
+          if (hasFinished && sa.playoffEligible !== sb.playoffEligible) {
+            return sa.playoffEligible ? 1 : -1;
+          }
+          if (sa.assigned !== sb.assigned) return sa.assigned - sb.assigned;
+        }
+        return a.name.localeCompare(b.name);
+      });
+    };
+
+    const takeFromPool = (courtType, slotLabel) => {
+      sortPoolFor(courtType);
+      const exactPref = courtType === "singles" ? "Singles" : "Doubles";
+      const exactIdx = pool.findIndex((p) => p.preferredCourt === exactPref);
+      if (exactIdx >= 0) return pool.splice(exactIdx, 1)[0];
+      const bothIdx = pool.findIndex((p) => !p.preferredCourt || p.preferredCourt === "Both");
+      if (bothIdx >= 0) return pool.splice(bothIdx, 1)[0];
+      const fallback = pool.shift() || null;
+      if (fallback) {
+        warnings.push(`${fallback.name} prefers ${fallback.preferredCourt} (placed on ${slotLabel})`);
+      }
+      return fallback;
+    };
+
+    const pairChemistryScore = (idA, idB) => {
+      const key = [idA, idB].sort().join("|");
+      const pair = summary.doublesPairs.find((x) => x.key === key);
+      if (!pair) return 0;
+      return (pair.wins - pair.losses) * 2 + pair.wins * 0.5;
+    };
+
+    slots.forEach((slot) => {
+      if (isCourtDefaulted(match, slot.key)) return;
+      if (!Array.isArray(nextLineup[slot.key])) nextLineup[slot.key] = [];
+
+      // In Strongest mode on empty Doubles courts, try slotting proven winning chemistry pairs first
+      if (
+        fillMode === "strongest" &&
+        slot.type === "doubles" &&
+        !nextLineup[slot.key][0] &&
+        !nextLineup[slot.key][1] &&
+        pool.length >= 2
+      ) {
+        const doublesEligible = pool.filter((p) => p.preferredCourt !== "Singles");
+        let bestPair = null;
+        let bestScore = 0.5; // require positive proven chemistry
+        for (let i = 0; i < doublesEligible.length; i++) {
+          for (let j = i + 1; j < doublesEligible.length; j++) {
+            const pA = doublesEligible[i];
+            const pB = doublesEligible[j];
+            const chem = pairChemistryScore(pA.id, pB.id);
+            if (chem > 0) {
+              const totalScore = chem + doublesScore(pA) + doublesScore(pB);
+              if (totalScore > bestScore) {
+                bestScore = totalScore;
+                bestPair = [pA, pB];
+              }
+            }
+          }
+        }
+        if (bestPair) {
+          bestPair.forEach((chosen, idx) => {
+            const pIdx = pool.findIndex((x) => x.id === chosen.id);
+            if (pIdx >= 0) pool.splice(pIdx, 1);
+            nextLineup[slot.key][idx] = chosen.id;
+            filledSpots += 1;
+          });
+          return;
+        }
+      }
+
+      for (let i = 0; i < slot.size; i++) {
+        if (!nextLineup[slot.key][i]) {
+          // If Strongest mode & partner already sits in the other half of this Doubles court, favor chemistry
+          const partnerId = slot.type === "doubles" ? (nextLineup[slot.key][i === 0 ? 1 : 0] || "") : "";
+          if (fillMode === "strongest" && partnerId && pool.length > 0) {
+            let bestIdx = -1;
+            let bestVal = -Infinity;
+            pool.forEach((cand, idx) => {
+              const prefPenalty = cand.preferredCourt === "Singles" ? -1.5 : 0;
+              const val = pairChemistryScore(partnerId, cand.id) + doublesScore(cand) + prefPenalty;
+              if (val > bestVal) {
+                bestVal = val;
+                bestIdx = idx;
+              }
+            });
+            if (bestIdx >= 0) {
+              const chosen = pool.splice(bestIdx, 1)[0];
+              if (chosen.preferredCourt === "Singles") {
+                warnings.push(`${chosen.name} prefers Singles (placed on ${slot.shortLabel})`);
+              }
+              nextLineup[slot.key][i] = chosen.id;
+              filledSpots += 1;
+              continue;
+            }
+          }
+
+          const p = takeFromPool(slot.type, slot.shortLabel);
+          if (p) {
+            nextLineup[slot.key][i] = p.id;
+            filledSpots += 1;
+          }
+        }
+      }
+    });
+
+    return { lineup: nextLineup, filledSpots, warnings };
+  }
+
+  function getOpponentHistory(targetMatch, allMatches, seasons, players) {
+    const norm = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+    const targetOpp = targetMatch && targetMatch.opponent ? norm(targetMatch.opponent) : "";
+    if (!targetOpp) return { pastMeetings: [], priorScoutingNotes: [] };
+
+    const seasonById = Object.fromEntries((seasons || []).map((s) => [s.id, s]));
+    const playerById = Object.fromEntries((players || []).map((p) => [p.id, p]));
+
+    const others = (allMatches || [])
+      .filter((m) => m && m.id !== targetMatch.id && norm(m.opponent) === targetOpp)
+      .slice()
+      .sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+
+    const priorScoutingNotes = [];
+    const pastMeetings = [];
+
+    others.forEach((m) => {
+      const note = String(m.scoutingNotes || "").trim();
+      if (note) {
+        priorScoutingNotes.push({ matchId: m.id, date: m.date, note });
+      }
+      const sn = seasonById[m.seasonId] || null;
+      const ev = evaluateMatchScore(m, sn);
+      const isPlayed = m.status === "completed" || ev.courtsRecorded > 0 || Boolean(ev.teamScore);
+      if (isPlayed) {
+        const lines = [];
+        ev.slots.forEach((slot) => {
+          const cEv = ev.perCourt[slot.key];
+          const defaulted = isCourtDefaulted(m, slot.key);
+          const pids = (m.lineup && Array.isArray(m.lineup[slot.key])) ? m.lineup[slot.key] : [];
+          const names = defaulted
+            ? "DEFAULT"
+            : pids.map((id) => (playerById[id] ? playerById[id].name : "")).filter(Boolean).join(" & ") || "TBD";
+          const oppNames = m.courtScores && m.courtScores[slot.key] && m.courtScores[slot.key].opponents
+            ? ` vs ${m.courtScores[slot.key].opponents}`
+            : "";
+          if ((cEv && cEv.hasScore) || defaulted) {
+            lines.push({
+              court: slot.shortLabel,
+              names,
+              oppNames,
+              outcome: cEv ? cEv.outcome : "",
+              scoreText: cEv && cEv.hasScore ? `${cEv.outcomeLabel} ${cEv.scoreText}`.trim() : (defaulted ? "DEFAULT" : "")
+            });
+          }
+        });
+        pastMeetings.push({
+          matchId: m.id,
+          date: m.date,
+          homeAway: m.homeAway,
+          teamScore: ev.teamScore || "Completed",
+          result: ev.result,
+          lines
+        });
+      }
+    });
+
+    return { pastMeetings, priorScoutingNotes };
   }
 
   function formatScorecardText(match, season, players, teamName) {
@@ -847,6 +1126,8 @@
         status: "scheduled",
         teamScore: "",
         ballsAssignedTo: "Marcus Chen",
+        lineupPublished: true,
+        scoutingNotes: "Their 1D poaches heavily on second serves; Court 2 has late-afternoon sun glare on the north side.",
         captainChecklist: { oppConfirmed: true, lineupSent: true, lineupsExchanged: false, scoresPosted: false },
         notes: "Arrive by 1:30 PM for warm-up. Courts 2-6 reserved.",
         lineup: {
@@ -872,6 +1153,7 @@
         status: "scheduled",
         teamScore: "",
         ballsAssignedTo: "",
+        lineupPublished: false,
         notes: "$10 guest court fee per player — pay at front desk.",
         lineup: {
           "1S": ["p_07"],
@@ -905,7 +1187,7 @@
         matchNumber: "1004853",
         date: offsetDate(24),
         time: "15:00",
-        opponent: "Mueller Match Point",
+        opponent: "Westlake Baseline 4.0",
         homeAway: "Away",
         location: "Pharr Tennis Center",
         address: "4201 Brookview Rd, Austin, TX",
@@ -1105,12 +1387,17 @@
     DEFAULT_LINE_MARKER,
     CAPTAIN_CHECKLIST_KEYS,
     normalizeCaptainChecklist,
+    isLineupVisible,
+    getLineupAvailabilityConflicts,
     isCourtDefaulted,
     getAssignedPlayerIds,
     getPlayerSeasonStats,
     evaluateCourtScore,
     evaluateMatchScore,
     getSeasonScoreSummary,
+    formatCourtBreakdown,
+    buildSmartAutoFillLineup,
+    getOpponentHistory,
     formatScorecardText,
     hashPin,
     createDemoData

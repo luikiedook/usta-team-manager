@@ -23,6 +23,45 @@
       this._fbRuntime = null;
       this.firebaseError = null;
       this._memberSyncPromise = Promise.resolve();
+      this._globalAnalytics = null;
+      this._globalLogEventFn = null;
+      this._analyticsInitStarted = false;
+      this._analyticsQueue = [];
+    }
+
+    _cleanCourtCount(val, fallback) {
+      if (val === "" || val === null || val === undefined) return fallback;
+      const n = Number(val);
+      return Number.isFinite(n) && n >= 0 && n <= 6 ? Math.round(n) : fallback;
+    }
+
+    initAnalytics() {
+      if (this._analyticsInitStarted || !this.canUseCloud()) return;
+      const fbCfg = this.getSavedFirebaseConfig();
+      if (!fbCfg || !fbCfg.measurementId) return;
+      this._analyticsInitStarted = true;
+      const base = `https://www.gstatic.com/firebasejs/${FIREBASE_SDK_VER}`;
+      Promise.all([import(`${base}/firebase-app.js`), import(`${base}/firebase-analytics.js`)])
+        .then(async ([appMod, anMod]) => {
+          const app = appMod.getApps().length ? appMod.getApps()[0] : appMod.initializeApp(fbCfg);
+          const supported = typeof anMod.isSupported === "function" ? await anMod.isSupported() : true;
+          if (!supported) return;
+          this._globalAnalytics = anMod.getAnalytics(app);
+          this._globalLogEventFn = anMod.logEvent;
+          if (this.fb && this.fb.app === app) {
+            this.fb.analytics = this._globalAnalytics;
+            this.fb.logEventFn = this._globalLogEventFn;
+          }
+          const queued = this._analyticsQueue.splice(0, this._analyticsQueue.length);
+          queued.forEach((item) => {
+            try {
+              this._globalLogEventFn(this._globalAnalytics, item.eventName, item.params || {});
+            } catch (_) {}
+          });
+        })
+        .catch((err) => {
+          console.warn("Firebase Analytics unavailable (e.g. ad blocker):", err && err.message ? err.message : err);
+        });
     }
 
     subscribe(fn) {
@@ -261,6 +300,7 @@
           activeSeasonId: "",
           tennisLinkUrl: global.CourtSideModels.DEFAULT_USTA_URL,
           teamNotice: "",
+          captainContactPhone: "",
           captainPinHash: null,
           defaultPinHint: ""
         },
@@ -274,6 +314,7 @@
 
     async init() {
       this.migrateLegacyStorage();
+      this.initAnalytics();
       const defaultTeamId = this.getDefaultTeamId();
       const urlParams = new URLSearchParams(global.location.search);
       const forceHome = urlParams.get("home") === "1";
@@ -286,6 +327,7 @@
         this.missingTeamId = "";
         this.state = null;
         this.viewState = "landing";
+        this.logAnalyticsEvent("landing_viewed", { reason: "home_param" });
         this.notify();
         return null;
       }
@@ -298,6 +340,7 @@
         this.missingTeamId = "";
         this.state = null;
         this.viewState = "landing";
+        this.logAnalyticsEvent("landing_viewed", { reason: "first_visit" });
         this.notify();
         return null;
       }
@@ -504,11 +547,19 @@
     // ---- Mutations (work seamlessly in Local Mode + sync to Firestore in Cloud Mode) ----
 
     async updateTeam(patch) {
+      const prevTeam = { ...this.state.team };
       this.state.team = { ...this.state.team, ...patch };
       this.persistLocal();
       this.notify();
       if (this.mode === "firebase") {
-        await this._fbWriteTeam();
+        try {
+          await this._fbWriteTeam();
+        } catch (err) {
+          this.state.team = prevTeam;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
@@ -605,29 +656,110 @@
     }
 
     async upsertSeason(season) {
+      const prevSeasons = this.state.seasons.slice();
       const idx = this.state.seasons.findIndex((s) => s.id === season.id);
+      const isNew = idx < 0;
+      const cleanSingles = this._cleanCourtCount(season.singlesCount, 2);
+      const cleanDoubles = this._cleanCourtCount(season.doublesCount, 3);
+      const normalized = {
+        ...(idx >= 0 ? this.state.seasons[idx] : {}),
+        ...season,
+        singlesCount: cleanSingles,
+        doublesCount: cleanDoubles
+      };
       if (idx >= 0) {
-        this.state.seasons[idx] = { ...this.state.seasons[idx], ...season };
+        this.state.seasons[idx] = normalized;
       } else {
-        this.state.seasons.push(season);
+        this.state.seasons.push(normalized);
       }
       this.persistLocal();
       this.notify();
       if (this.mode === "firebase") {
-        await this._fbSetDoc(["teams", this.fb.teamId, "seasons", season.id], {
-          name: season.name,
-          seasonType: season.seasonType || "spring",
-          singlesCount: Number(season.singlesCount) || 2,
-          doublesCount: Number(season.doublesCount) || 3,
-          teamNumber: season.teamNumber || "",
-          flight: season.flight || "",
-          tennisLinkUrl: season.tennisLinkUrl || "",
-          createdAt: this.fb.serverTimestamp()
-        });
+        try {
+          const payload = {
+            name: normalized.name,
+            seasonType: normalized.seasonType || "spring",
+            singlesCount: cleanSingles,
+            doublesCount: cleanDoubles,
+            teamNumber: normalized.teamNumber || "",
+            flight: normalized.flight || "",
+            tennisLinkUrl: normalized.tennisLinkUrl || "",
+            updatedAt: this.fb.serverTimestamp()
+          };
+          if (isNew || !normalized.createdAt) {
+            payload.createdAt = this.fb.serverTimestamp();
+          }
+          await this._fbSetDoc(["teams", this.fb.teamId, "seasons", normalized.id], payload);
+        } catch (err) {
+          this.state.seasons = prevSeasons;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
+      }
+    }
+
+    async deleteSeason(seasonId) {
+      if (this.state.seasons.length <= 1) {
+        throw new Error("You must keep at least one season.");
+      }
+      const prevSeasons = this.state.seasons.slice();
+      const prevMatches = this.state.matches.slice();
+      const prevAvail = { ...this.state.availability };
+      const prevTeam = { ...this.state.team };
+
+      const removedMatchIds = this.state.matches
+        .filter((m) => m.seasonId === seasonId)
+        .map((m) => m.id);
+      const removedMatchSet = new Set(removedMatchIds);
+      const removedAvailKeys = [];
+
+      this.state.seasons = this.state.seasons.filter((s) => s.id !== seasonId);
+      this.state.matches = this.state.matches.filter((m) => m.seasonId !== seasonId);
+      Object.keys(this.state.availability).forEach((k) => {
+        const av = this.state.availability[k];
+        if ((av && removedMatchSet.has(av.matchId)) || removedMatchIds.some((id) => k.startsWith(`${id}_`))) {
+          delete this.state.availability[k];
+          removedAvailKeys.push(k);
+        }
+      });
+
+      let switchedActive = false;
+      if (this.state.team.activeSeasonId === seasonId && this.state.seasons[0]) {
+        this.state.team = { ...this.state.team, activeSeasonId: this.state.seasons[0].id };
+        switchedActive = true;
+      }
+
+      this.persistLocal();
+      this.notify();
+
+      if (this.mode === "firebase") {
+        try {
+          if (switchedActive) {
+            await this._fbWriteTeam();
+          }
+          for (const mid of removedMatchIds) {
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "matches", mid]);
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "match_contacts", mid]);
+          }
+          for (const key of removedAvailKeys) {
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "availability", key]);
+          }
+          await this._fbDeleteDoc(["teams", this.fb.teamId, "seasons", seasonId]);
+        } catch (err) {
+          this.state.seasons = prevSeasons;
+          this.state.matches = prevMatches;
+          this.state.availability = prevAvail;
+          this.state.team = prevTeam;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
     async upsertPlayer(player) {
+      const prevPlayers = this.state.players.slice();
       const idx = this.state.players.findIndex((p) => p.id === player.id);
       if (idx >= 0) {
         this.state.players[idx] = { ...this.state.players[idx], ...player };
@@ -637,7 +769,14 @@
       this.persistLocal();
       this.notify();
       if (this.mode === "firebase") {
-        await this._fbWritePlayer(this.state.players.find((p) => p.id === player.id));
+        try {
+          await this._fbWritePlayer(this.state.players.find((p) => p.id === player.id));
+        } catch (err) {
+          this.state.players = prevPlayers;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
@@ -671,25 +810,57 @@
     }
 
     async deletePlayer(playerId) {
+      const prevPlayers = this.state.players.slice();
+      const prevMatches = JSON.parse(JSON.stringify(this.state.matches));
+      const prevAvail = { ...this.state.availability };
+      const modifiedMatches = [];
+      const removedAvailKeys = [];
+
       this.state.players = this.state.players.filter((p) => p.id !== playerId);
-      // Clean from lineups & availability
+      // Clean from lineups & availability locally AND in Firestore
       this.state.matches.forEach((m) => {
-        if (m.lineup) {
-          Object.keys(m.lineup).forEach((slot) => {
-            if (Array.isArray(m.lineup[slot])) {
-              m.lineup[slot] = m.lineup[slot].map((pid) => (pid === playerId ? "" : pid));
-            }
-          });
-        }
+        if (!m.lineup) return;
+        let changed = false;
+        Object.keys(m.lineup).forEach((slot) => {
+          if (Array.isArray(m.lineup[slot])) {
+            m.lineup[slot] = m.lineup[slot].map((pid) => {
+              if (pid === playerId) {
+                changed = true;
+                return "";
+              }
+              return pid;
+            });
+          }
+        });
+        if (changed) modifiedMatches.push(m);
       });
       Object.keys(this.state.availability).forEach((k) => {
-        if (k.endsWith(`_${playerId}`)) delete this.state.availability[k];
+        const av = this.state.availability[k];
+        if (k.endsWith(`_${playerId}`) || (av && av.playerId === playerId)) {
+          delete this.state.availability[k];
+          removedAvailKeys.push(k);
+        }
       });
       this.persistLocal();
       this.notify();
       if (this.mode === "firebase") {
-        await this._fbDeleteDoc(["teams", this.fb.teamId, "players", playerId]);
-        await this._fbDeleteDoc(["teams", this.fb.teamId, "player_contacts", playerId]);
+        try {
+          for (const m of modifiedMatches) {
+            await this._fbWriteMatch(m);
+          }
+          for (const key of removedAvailKeys) {
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "availability", key]);
+          }
+          await this._fbDeleteDoc(["teams", this.fb.teamId, "players", playerId]);
+          await this._fbDeleteDoc(["teams", this.fb.teamId, "player_contacts", playerId]);
+        } catch (err) {
+          this.state.players = prevPlayers;
+          this.state.matches = prevMatches;
+          this.state.availability = prevAvail;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
@@ -797,6 +968,7 @@
     }
 
     async upsertMatch(match) {
+      const prevMatches = this.state.matches.slice();
       const idx = this.state.matches.findIndex((m) => m.id === match.id);
       if (idx >= 0) {
         this.state.matches[idx] = { ...this.state.matches[idx], ...match };
@@ -807,7 +979,14 @@
       this.persistLocal();
       this.notify();
       if (this.mode === "firebase") {
-        await this._fbWriteMatch(this.state.matches.find((m) => m.id === match.id));
+        try {
+          await this._fbWriteMatch(this.state.matches.find((m) => m.id === match.id));
+        } catch (err) {
+          this.state.matches = prevMatches;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
       }
     }
 
@@ -947,6 +1126,7 @@
             address: ex.address || inc.address || "",
             opposingCaptainName: inc.opposingCaptainName || ex.opposingCaptainName || "",
             opposingCaptainPhone: inc.opposingCaptainPhone || ex.opposingCaptainPhone || "",
+            scoutingNotes: ex.scoutingNotes || inc.scoutingNotes || "",
             teamScore: ex.teamScore || inc.teamScore || "",
             status: ex.status === "completed" ? "completed" : (inc.status || ex.status || "scheduled")
           };
@@ -1134,8 +1314,8 @@
         id: seasonId,
         name: String(seasonName || "Spring 2027").trim().slice(0, 80),
         seasonType: ["winter", "spring", "summer", "fall", "custom"].includes(seasonType) ? seasonType : "spring",
-        singlesCount: Math.max(0, Math.min(6, Number(singlesCount) || 0)),
-        doublesCount: Math.max(0, Math.min(6, Number(doublesCount) || 0)),
+        singlesCount: this._cleanCourtCount(singlesCount, 2),
+        doublesCount: this._cleanCourtCount(doublesCount, 3),
         teamNumber: "",
         flight: String(flight || "").trim().slice(0, 100),
         tennisLinkUrl: validUrl
@@ -1148,6 +1328,7 @@
         activeSeasonId: seasonId,
         tennisLinkUrl: validUrl,
         teamNotice: "",
+        captainContactPhone: "",
         ownerUid: curUid,
         captainUids: [curUid],
         defaultPinHint: "",
@@ -1214,19 +1395,10 @@
       };
 
       // Initialize Firebase Analytics non-blockingly when measurementId is configured
-      if (config && config.measurementId) {
-        import(`${base}/firebase-analytics.js`)
-          .then(async (anMod) => {
-            if (!this.fb || this.fb.app !== app) return;
-            const supported = typeof anMod.isSupported === "function" ? await anMod.isSupported() : true;
-            if (supported) {
-              this.fb.analytics = anMod.getAnalytics(app);
-              this.fb.logEventFn = anMod.logEvent;
-            }
-          })
-          .catch((err) => {
-            console.warn("Firebase Analytics unavailable (e.g. ad blocker):", err && err.message ? err.message : err);
-          });
+      this.initAnalytics();
+      if (this._globalAnalytics && this._globalLogEventFn) {
+        this.fb.analytics = this._globalAnalytics;
+        this.fb.logEventFn = this._globalLogEventFn;
       }
 
       const teamRef = fsMod.doc(db, "teams", cleanTeamId);
@@ -1409,11 +1581,21 @@
       });
 
       attach("matches", (snap) => {
-        const contactById = new Map(this.state.matches.map((m) => [m.id, { opposingCaptainPhone: m.opposingCaptainPhone }]));
+        const contactById = new Map(
+          this.state.matches.map((m) => [
+            m.id,
+            { opposingCaptainPhone: m.opposingCaptainPhone, scoutingNotes: m.scoutingNotes }
+          ])
+        );
         const items = [];
         snap.forEach((d) => {
           const prev = contactById.get(d.id) || {};
-          items.push({ id: d.id, opposingCaptainPhone: prev.opposingCaptainPhone || "", ...d.data() });
+          items.push({
+            id: d.id,
+            opposingCaptainPhone: prev.opposingCaptainPhone || "",
+            scoutingNotes: prev.scoutingNotes || "",
+            ...d.data()
+          });
         });
         items.sort((a, b) => (a.date || "9999").localeCompare(b.date || "9999"));
         this.state.matches = items;
@@ -1475,7 +1657,13 @@
         snap.forEach((d) => contacts.set(d.id, d.data()));
         this.state.matches = this.state.matches.map((m) => {
           const c = contacts.get(m.id);
-          return c ? { ...m, opposingCaptainPhone: c.opposingCaptainPhone || "" } : m;
+          return c
+            ? {
+                ...m,
+                opposingCaptainPhone: c.opposingCaptainPhone || "",
+                scoutingNotes: c.scoutingNotes || ""
+              }
+            : m;
         });
         this.persistLocal();
         this.notify();
@@ -1555,8 +1743,13 @@
 
     logAnalyticsEvent(eventName, params) {
       try {
-        if (this.fb && this.fb.analytics && typeof this.fb.logEventFn === "function") {
-          this.fb.logEventFn(this.fb.analytics, eventName, params || {});
+        const an = (this.fb && this.fb.analytics) || this._globalAnalytics;
+        const fn = (this.fb && this.fb.logEventFn) || this._globalLogEventFn;
+        if (an && typeof fn === "function") {
+          fn(an, eventName, params || {});
+        } else if (this.canUseCloud() && this._analyticsQueue.length < 25) {
+          this._analyticsQueue.push({ eventName, params: params || {} });
+          this.initAnalytics();
         }
       } catch (_) {}
     }
@@ -1590,6 +1783,7 @@
         activeSeasonId: String(this.state.team.activeSeasonId || "").slice(0, 64),
         tennisLinkUrl: String(this.state.team.tennisLinkUrl || "").slice(0, 300),
         teamNotice: String(this.state.team.teamNotice || "").trim().slice(0, 280),
+        captainContactPhone: String(this.state.team.captainContactPhone || "").trim().slice(0, 30),
         ownerUid: this.state.team.ownerUid || uid,
         captainUids: Array.isArray(this.state.team.captainUids) && this.state.team.captainUids.length
           ? this.state.team.captainUids
@@ -1636,6 +1830,7 @@
         teamScore: String(m.teamScore || "").slice(0, 30),
         notes: String(m.notes || "").slice(0, 500),
         ballsAssignedTo: String(m.ballsAssignedTo || "").slice(0, 80),
+        lineupPublished: m.lineupPublished !== false,
         captainChecklist: global.CourtSideModels.normalizeCaptainChecklist(m.captainChecklist),
         formatOverride: m.formatOverride || null,
         lineup: m.lineup || {},
@@ -1644,6 +1839,7 @@
       });
       await this._fbSetDoc(["teams", this.fb.teamId, "match_contacts", m.id], {
         opposingCaptainPhone: String(m.opposingCaptainPhone || "").slice(0, 30),
+        scoutingNotes: String(m.scoutingNotes || "").slice(0, 600),
         updatedAt: this.fb.serverTimestamp()
       });
     }
@@ -1663,12 +1859,13 @@
         await this._fbSetDoc(["teams", this.fb.teamId, "seasons", s.id], {
           name: s.name,
           seasonType: s.seasonType || "spring",
-          singlesCount: Number(s.singlesCount) || 2,
-          doublesCount: Number(s.doublesCount) || 3,
+          singlesCount: this._cleanCourtCount(s.singlesCount, 2),
+          doublesCount: this._cleanCourtCount(s.doublesCount, 3),
           teamNumber: s.teamNumber || "",
           flight: s.flight || "",
           tennisLinkUrl: s.tennisLinkUrl || "",
-          createdAt: this.fb.serverTimestamp()
+          createdAt: this.fb.serverTimestamp(),
+          updatedAt: this.fb.serverTimestamp()
         });
       }
       for (const p of this.state.players) {

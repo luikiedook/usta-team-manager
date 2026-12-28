@@ -105,8 +105,8 @@
     if (!str) return "";
     const s = String(str).trim();
 
-    // YYYY-MM-DD
-    const iso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    // YYYY-MM-DD or YYYY/MM/DD
+    const iso = s.match(/(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
     if (iso) {
       return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
     }
@@ -119,8 +119,9 @@
       return `${yr}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}`;
     }
 
-    // "Sun Dec 20, 2026" or "Dec 20, 2026"
-    const parsed = Date.parse(s);
+    // "Sun Dec 20, 2026" or "Dec 20, 2026" (append local noon if no time present so UTC midnight never shifts date back 1 day)
+    const safeDateStr = /\d{1,2}:\d{2}/.test(s) ? s : `${s} 12:00:00`;
+    const parsed = Date.parse(safeDateStr);
     if (!isNaN(parsed)) {
       const d = new Date(parsed);
       return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
