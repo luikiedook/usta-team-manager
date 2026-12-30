@@ -621,7 +621,7 @@
       }
 
       if (nextKey === "default") {
-        link.setAttribute("href", "manifest.json");
+        link.setAttribute("href", "manifest.json?v=37");
         return;
       }
 
@@ -638,9 +638,8 @@
         background_color: "#0B1F3A",
         theme_color: "#0B1F3A",
         icons: [
-          { src: `${origin}/icon-192.png`, sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: `${origin}/icon-512.png`, sizes: "512x512", type: "image/png", purpose: "any maskable" },
-          { src: `${origin}/icon.svg`, sizes: "any", type: "image/svg+xml", purpose: "any" }
+          { src: `${origin}/icon-192.png?v=37`, sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: `${origin}/icon-512.png?v=37`, sizes: "512x512", type: "image/png", purpose: "any maskable" }
         ]
       };
       const blob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
@@ -816,12 +815,8 @@
     return `
       <section class="card welcome-card">
         <div style="display:grid;place-items:center">
-          <div class="brand-mark" style="width:56px;height:56px;background:var(--navy-900);border-radius:16px" aria-hidden="true">
-            <svg width="34" height="34" viewBox="0 0 24 24" fill="none">
-              <circle cx="12" cy="12" r="10" fill="#D4F238" stroke="#0B1F3A" stroke-width="1.5"/>
-              <path d="M4.8 6.8C7.5 8.5 9 10.6 9 12C9 13.4 7.5 15.5 4.8 17.2" stroke="#0B1F3A" stroke-width="1.7" stroke-linecap="round"/>
-              <path d="M19.2 6.8C16.5 8.5 15 10.6 15 12C15 13.4 16.5 15.5 19.2 17.2" stroke="#0B1F3A" stroke-width="1.7" stroke-linecap="round"/>
-            </svg>
+          <div class="brand-mark" style="width:72px;height:72px;border-radius:18px;box-shadow:var(--shadow-md)" aria-hidden="true">
+            <img src="icon-192.png?v=37" alt="" class="brand-mark-img" />
           </div>
         </div>
         <h2 class="welcome-title">Welcome to ${esc(s.team.name || "CourtSide")}</h2>
