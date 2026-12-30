@@ -5,6 +5,44 @@
     return players.find((p) => p.id === id) || null;
   }
 
+  function formatNaturalNameList(names) {
+    if (!names || !names.length) return "";
+    if (names.length === 1) return names[0];
+    if (names.length === 2) return `${names[0]} and ${names[1]}`;
+    return `${names.slice(0, -1).join(", ")}, and ${names[names.length - 1]}`;
+  }
+
+  function getOrderedTeamCaptains(players, currentPlayerId) {
+    return (players || [])
+      .filter((p) => p.active !== false && p.isCaptain)
+      .slice()
+      .sort((a, b) => {
+        if (currentPlayerId) {
+          if (a.id === currentPlayerId) return -1;
+          if (b.id === currentPlayerId) return 1;
+        }
+        return String(a.name || "").localeCompare(String(b.name || ""));
+      });
+  }
+
+  function formatCaptainFirstNames(players, currentPlayerId) {
+    const firstNames = getOrderedTeamCaptains(players, currentPlayerId)
+      .map((p) => String(p.name || "").trim().split(/\s+/)[0])
+      .filter(Boolean);
+    return formatNaturalNameList(firstNames);
+  }
+
+  function formatCaptainIntro(captains, teamName) {
+    const firstNames = (captains || [])
+      .map((p) => String(p.name || "").trim().split(/\s+/)[0])
+      .filter(Boolean);
+    if (!firstNames.length) {
+      return `captain of ${teamName} here`;
+    }
+    const noun = firstNames.length > 1 ? "captains" : "captain";
+    return `${formatNaturalNameList(firstNames)} here, ${noun} of ${teamName}`;
+  }
+
   /**
    * Formats a clean, text-message-ready USTA lineup block.
    */
@@ -108,7 +146,7 @@
    * Generates pre-filled SMS message templates for Whole Team, Match Lineup/Players,
    * and Opposing Captain workflows.
    */
-  function buildTemplate({ audience, templateId, team, season, match, upcomingMatches, players, availability, shareUrl, singlePlayerId, weatherSummary }) {
+  function buildTemplate({ audience, templateId, team, season, match, upcomingMatches, players, availability, shareUrl, singlePlayerId, currentPlayerId, weatherSummary }) {
     const M = global.CourtSideModels;
     const teamName = team.name || "Our USTA Team";
 
@@ -256,11 +294,13 @@
         });
       }
     }
-    const ourCaptains = (players || []).filter((p) => p.active !== false && p.isCaptain);
+    const ourCaptains = getOrderedTeamCaptains(players, currentPlayerId);
+    const captainIntro = formatCaptainIntro(ourCaptains, teamName);
     const oppAndTeamCaptains = oppRecipients.concat(ourCaptains);
     const oppFirst = match && match.opposingCaptainName ? match.opposingCaptainName.split(" ")[0] : "Captain";
     const dateStr = match ? M.formatMatchDate(match.date) : "this weekend";
     const timeStr = match ? M.formatTime12h(match.time) : "";
+    const warmupStr = match ? M.formatWarmupTime12h(match.time) : "";
 
     if (templateId === "opp_lineup" && match) {
       const lineupBlock = formatLineupText(match, season, players, teamName, {
@@ -279,7 +319,7 @@
       return {
         title: "Weather / Reschedule Check",
         recipients: oppAndTeamCaptains,
-        body: `Hi ${oppFirst}, captain of ${teamName} here. Checking on court conditions for our ${dateStr} (${timeStr}) match at ${match.location || "the courts"}. How are things looking on your end?`
+        body: `Hi ${oppFirst}, ${captainIntro}. Checking on court conditions for our ${dateStr} (${timeStr}) match at ${match.location || "the courts"}. How are things looking on your end?`
       };
     }
 
@@ -309,24 +349,34 @@
 
     // Default: Pre-match confirmation
     const isHome = !match || match.homeAway === "Home";
-    const detailLine = isHome
-      ? `Courts are reserved at ${match ? (match.location || team.homeFacility || "our home facility") : "our home facility"} and balls will be ready.`
-      : `Please confirm court location (${match ? (match.location || "TBD") : "TBD"}), any guest fees, and warm-up court availability.`;
+    const timeClause = timeStr ? ` on ${dateStr} at ${timeStr}` : ` on ${dateStr}`;
+    let confirmBody = "";
+    if (isHome) {
+      const homeFacility = (match && match.location) || team.homeFacility || "our home facility";
+      const warmupClause = warmupStr ? ` with courts available for warm-up at ${warmupStr}` : "";
+      confirmBody = `Hi ${oppFirst}, ${captainIntro} confirming our match at ${homeFacility}${timeClause}${warmupClause}.`;
+    } else {
+      const awayFacility = match && match.location ? ` at ${match.location}` : "";
+      const warmupAsk = warmupStr ? `warm-up court availability at ${warmupStr}` : "warm-up court availability";
+      const locAsk = awayFacility ? warmupAsk : `court location, ${warmupAsk},`;
+      confirmBody = `Hi ${oppFirst}, ${captainIntro} confirming our match${awayFacility}${timeClause}. Could you confirm ${locAsk} and any gate or guest info?`;
+    }
 
     return {
       title: "Pre-Match Confirmation",
       recipients: oppAndTeamCaptains,
-      body: `Hi ${oppFirst}, captain of ${teamName} here confirming our USTA match on ${dateStr} at ${timeStr} (${match ? match.homeAway : "Home"} vs ${match ? match.opponent : "your team"}). ${detailLine}`
+      body: confirmBody
     };
   }
 
   /**
    * Expands optional placeholders in a captain's saved custom template for the selected match.
    */
-  function renderCustomTemplateBody(rawBody, { match, team, season, shareUrl, weatherSummary }) {
+  function renderCustomTemplateBody(rawBody, { match, team, season, players, currentPlayerId, shareUrl, weatherSummary }) {
     const M = global.CourtSideModels;
     const body = String(rawBody || "");
     const oppFirst = match && match.opposingCaptainName ? match.opposingCaptainName.split(" ")[0] : "Captain";
+    const captainNames = formatCaptainFirstNames(players, currentPlayerId) || "Captain";
     const tokens = {
       "{date}": match ? M.formatMatchDate(match.date) : "TBD",
       "{time}": match ? M.formatTime12h(match.time) : "TBD",
@@ -335,6 +385,7 @@
       "{location}": (match && match.location) || (team && team.homeFacility) || "TBD",
       "{address}": (match && match.address) || "",
       "{opp_captain}": oppFirst,
+      "{captains}": captainNames,
       "{balls}": (match && match.ballsAssignedTo) || "TBD",
       "{weather}": weatherSummary || "",
       "{season}": (season && season.name) || "",

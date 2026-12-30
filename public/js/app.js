@@ -441,6 +441,7 @@
       availability: store.state.availability,
       shareUrl: getShareUrl(),
       singlePlayerId: ui.msgSinglePlayerId,
+      currentPlayerId: ui.session.currentPlayerId,
       weatherSummary
     });
 
@@ -453,6 +454,8 @@
           match,
           team: store.state.team,
           season,
+          players: store.state.players,
+          currentPlayerId: ui.session.currentPlayerId,
           shareUrl: getShareUrl(),
           weatherSummary
         })
@@ -486,6 +489,7 @@
       { tok: "{opponent}", label: "Opponent" },
       { tok: "{location}", label: "Facility" },
       { tok: "{opp_captain}", label: "Opp Captain" },
+      { tok: "{captains}", label: "Our Captain(s)" },
       { tok: "{balls}", label: "Match Balls" }
     ];
 
