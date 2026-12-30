@@ -3553,6 +3553,10 @@
         }
         body.querySelector("#playerForm").addEventListener("submit", async (e) => {
           e.preventDefault();
+          const nextIsCaptain = body.querySelector("#pIsCap").checked;
+          if (existing && existing.isCaptain && !nextIsCaptain && existing.id === ui.session.currentPlayerId) {
+            if (!global.confirm("Are you sure you want to remove yourself as Captain / Co-Captain?")) return;
+          }
           const ok = await runSave(
             () =>
               store.upsertPlayer({
@@ -3563,7 +3567,7 @@
                 preferredCourt: body.querySelector("#pPref").value,
                 phone: body.querySelector("#pPhone").value.trim(),
                 cityState: body.querySelector("#pCity").value.trim(),
-                isCaptain: body.querySelector("#pIsCap").checked,
+                isCaptain: nextIsCaptain,
                 active: body.querySelector("#pActive").checked,
                 notes: body.querySelector("#pNotes").value.trim()
               }),
@@ -5553,10 +5557,24 @@
 
     const handleCaptainToggle = () => {
       if (ui.session.isCaptainUnlocked) {
-        ui.session.isCaptainUnlocked = false;
-        store.saveSession(ui.session);
-        showToast("Captain Mode locked");
-        renderAll();
+        openDialog(
+          "Lock Captain Mode?",
+          `<p style="margin:0 0 16px;color:var(--ink-700)">Are you sure you want to exit Captain Mode? You will need to enter your Captain PIN to unlock it again.</p>
+           <div class="btn-row" style="justify-content:flex-end">
+             <button type="button" class="btn" data-close-dlg>Cancel</button>
+             <button type="button" class="btn btn-danger" id="btnConfirmLockCaptain">Yes, Lock Captain Mode</button>
+           </div>`,
+          (body) => {
+            body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
+            body.querySelector("#btnConfirmLockCaptain").addEventListener("click", () => {
+              ui.session.isCaptainUnlocked = false;
+              store.saveSession(ui.session);
+              closeDialog();
+              showToast("Captain Mode locked");
+              renderAll();
+            });
+          }
+        );
       } else {
         promptCaptainPin(() => {
           if (ui.activeTab === "messaging") {
