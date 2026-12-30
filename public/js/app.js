@@ -621,7 +621,7 @@
       }
 
       if (nextKey === "default") {
-        link.setAttribute("href", "manifest.json?v=38");
+        link.setAttribute("href", "manifest.json?v=40");
         return;
       }
 
@@ -638,8 +638,8 @@
         background_color: "#0B1F3A",
         theme_color: "#0B1F3A",
         icons: [
-          { src: `${origin}/icon-192.png?v=38`, sizes: "192x192", type: "image/png", purpose: "any" },
-          { src: `${origin}/icon-512.png?v=38`, sizes: "512x512", type: "image/png", purpose: "any maskable" }
+          { src: `${origin}/icon-192.png?v=40`, sizes: "192x192", type: "image/png", purpose: "any" },
+          { src: `${origin}/icon-512.png?v=40`, sizes: "512x512", type: "image/png", purpose: "any maskable" }
         ]
       };
       const blob = new Blob([JSON.stringify(manifestObj)], { type: "application/manifest+json" });
@@ -816,7 +816,7 @@
       <section class="card welcome-card">
         <div style="display:grid;place-items:center">
           <div class="brand-mark" style="width:72px;height:72px;border-radius:18px;box-shadow:var(--shadow-md)" aria-hidden="true">
-            <img src="icon-192.png?v=38" alt="" class="brand-mark-img" />
+            <img src="icon-192.png?v=40" alt="" class="brand-mark-img" />
           </div>
         </div>
         <h2 class="welcome-title">Welcome to ${esc(s.team.name || "CourtSide")}</h2>
