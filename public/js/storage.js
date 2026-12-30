@@ -1543,6 +1543,33 @@
         joinedAt: fsMod.serverTimestamp()
       }, { merge: true });
 
+      // Ensure co-captain / second-device captain_devices registration stays active if unlocked
+      const isDirectCapUid = Boolean(
+        this.state.team &&
+        (this.state.team.ownerUid === curUid ||
+          (Array.isArray(this.state.team.captainUids) && this.state.team.captainUids.includes(curUid)))
+      );
+      if (session.isCaptainUnlocked && !isDirectCapUid) {
+        const savedPinHash = (this.state.team && this.state.team.captainPinHash) || "";
+        if (savedPinHash) {
+          try {
+            const pinRef = fsMod.doc(activeDb, "teams", cleanTeamId, "captain_pins", savedPinHash);
+            const pinSnap = await fsMod.getDoc(pinRef);
+            if (pinSnap.exists() && pinSnap.data().active === true) {
+              await fsMod.setDoc(
+                fsMod.doc(activeDb, "teams", cleanTeamId, "captain_devices", curUid),
+                { uid: curUid, pinHash: savedPinHash, grantedAt: fsMod.serverTimestamp() }
+              );
+            } else if (this.state.team && this.state.team.pinSynced) {
+              session.isCaptainUnlocked = false;
+              this.saveSession(session);
+            }
+          } catch (capSyncErr) {
+            console.warn("Could not refresh co-captain device grant:", capSyncErr);
+          }
+        }
+      }
+
       // Attach live snapshot listeners and track initial load so new devices don't flash empty/demo data
       const initialPromises = [];
       const attach = (colName, handler) => {
@@ -1869,7 +1896,10 @@
         teamScore: String(m.teamScore || "").slice(0, 30),
         notes: String(m.notes || "").slice(0, 500),
         ballsAssignedTo: String(m.ballsAssignedTo || "").slice(0, 80),
-        lineupPublished: m.lineupPublished !== false,
+        lineupPublished:
+          m.status === "completed"
+            ? true
+            : Boolean(global.CourtSideModels.hasAnyLineupAssignment(m) && m.lineupPublished === true),
         captainChecklist: global.CourtSideModels.normalizeCaptainChecklist(m.captainChecklist),
         formatOverride: m.formatOverride || null,
         lineup: m.lineup || {},

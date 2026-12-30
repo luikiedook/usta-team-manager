@@ -370,6 +370,7 @@
             opposingCaptainPhone: String(item.opposingCaptainPhone || "").trim(),
             status: item.teamScore ? "completed" : "scheduled",
             teamScore: String(item.teamScore || "").trim(),
+            lineupPublished: Boolean(item.teamScore),
             notes: "",
             lineup: {}
           }));
@@ -535,6 +536,7 @@
         opposingCaptainPhone: capParsed.phone,
         status: score && /[wl0-5]/i.test(score) ? "completed" : "scheduled",
         teamScore: score.trim(),
+        lineupPublished: Boolean(score && /[wl0-5]/i.test(score)),
         notes: "",
         lineup: {}
       });

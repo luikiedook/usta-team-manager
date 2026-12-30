@@ -271,11 +271,26 @@
     };
   }
 
+  function hasAnyLineupAssignment(match) {
+    if (!match || !match.lineup || typeof match.lineup !== "object") return false;
+    for (const arr of Object.values(match.lineup)) {
+      if (!Array.isArray(arr)) continue;
+      if (arr.some((id) => Boolean(id))) return true;
+    }
+    return false;
+  }
+
+  function isLineupPublished(match) {
+    if (!match) return false;
+    if (match.status === "completed") return true;
+    if (!hasAnyLineupAssignment(match)) return false;
+    return match.lineupPublished === true;
+  }
+
   function isLineupVisible(match, isCaptainUnlocked) {
     if (isCaptainUnlocked) return true;
-    if (!match) return true;
-    if (match.status === "completed") return true;
-    return match.lineupPublished !== false;
+    if (!match) return false;
+    return isLineupPublished(match);
   }
 
   function getLineupAvailabilityConflicts(match, players, availabilityMap) {
@@ -1387,6 +1402,8 @@
     DEFAULT_LINE_MARKER,
     CAPTAIN_CHECKLIST_KEYS,
     normalizeCaptainChecklist,
+    hasAnyLineupAssignment,
+    isLineupPublished,
     isLineupVisible,
     getLineupAvailabilityConflicts,
     isCourtDefaulted,

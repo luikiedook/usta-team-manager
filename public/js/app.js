@@ -1382,7 +1382,7 @@
                 <span class="hero-stat-pill">✅ ${availCount} Yes</span>
                 <span class="hero-stat-pill">🤔 ${maybeCount} Maybe</span>
                 <span class="hero-stat-pill">❌ ${outCount} No</span>
-                <span class="hero-stat-pill">🎾 Lineup: ${heroLineupVisible ? `${assignedCount}/${needed}${isCap && nextMatch.lineupPublished === false ? " (Draft)" : ""}` : "In Draft"}</span>
+                <span class="hero-stat-pill">🎾 Lineup: ${heroLineupVisible ? `${assignedCount}/${needed}${isCap && !M.isLineupPublished(nextMatch) ? " (Draft)" : ""}` : "In Draft"}</span>
                 ${assignedCount > 0 ? `<span class="hero-stat-pill">✓ Confirmed: ${confirmedCount}/${assignedCount}</span>` : ""}
                 ${
                   isCap && heroConflicts && (heroConflicts.unavailable.length > 0 || heroConflicts.inactive.length > 0)
@@ -1688,7 +1688,7 @@
                       <span class="match-opponent">vs ${esc(m.opponent)}</span>
                       <span class="badge ${m.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(m.homeAway)}</span>
                       ${m.status === "rained_out" ? `<span class="badge badge-needs-score">Rained Out</span>` : ""}
-                      ${isCap && m.lineupPublished === false && m.status !== "completed" ? `<span class="badge badge-tie">Draft Lineup</span>` : ""}
+                      ${isCap && !M.isLineupPublished(m) ? `<span class="badge badge-tie">Draft Lineup</span>` : ""}
                       ${cardHardConflicts > 0 ? `<span class="badge badge-loss">⚠️ ${cardHardConflicts} Lineup Conflict</span>` : ""}
                       ${myCourt ? `<span class="badge badge-ntrp">Playing ${esc(M.formatCourtLabel(myCourt.key))}</span>` : ""}
                       ${scoreEval.teamScore ? `<span class="badge ${scoreBadgeCls}">${esc(scoreEval.teamScore)}</span>` : ""}
@@ -1993,16 +1993,29 @@
         </div>
       `;
     } else if (!M.isLineupVisible(match, isCap)) {
+      const meRosterPlayer = meId ? byId[meId] : null;
+      const isRosterCaptainLocked = Boolean(meRosterPlayer && meRosterPlayer.isCaptain);
       subBodyHtml = `
         <div class="callout" style="text-align:center;padding:28px 18px">
           <div style="font-size:1.8rem;margin-bottom:6px">📝</div>
-          <div style="font-weight:800;font-size:1.02rem;color:var(--navy-900);margin-bottom:4px">Lineup in Draft</div>
+          <div style="font-weight:800;font-size:1.02rem;color:var(--navy-900);margin-bottom:4px">${
+            isRosterCaptainLocked ? "Draft Lineup — Captain Access" : "Lineup in Draft"
+          }</div>
           <div style="color:var(--ink-500);max-width:460px;margin:0 auto 14px">
-            Your captain is still finalizing court pairings for <strong>vs ${esc(match.opponent)}</strong>. Make sure your availability is marked — courts will appear here once published!
+            ${
+              isRosterCaptainLocked
+                ? `Hi ${esc(meRosterPlayer.name.split(" ")[0])} — unlock Captain Mode with your team PIN to edit or publish the lineup for <strong>vs ${esc(match.opponent)}</strong>.`
+                : `Your captains are still finalizing court pairings for <strong>vs ${esc(match.opponent)}</strong>. Make sure your availability is marked — courts will appear here once published!`
+            }
           </div>
           <div class="btn-row" style="justify-content:center">
-            <button type="button" class="btn btn-sm btn-primary" data-match-sub="availability">Check Availability</button>
-            <button type="button" class="btn btn-sm" id="btnUnlockFromLineup">🔒 Captain Login</button>
+            ${
+              isRosterCaptainLocked
+                ? `<button type="button" class="btn btn-sm btn-primary" id="btnUnlockFromLineup">🔒 Unlock Captain Mode to Edit &amp; Publish</button>
+                   <button type="button" class="btn btn-sm" data-match-sub="availability">Check Availability</button>`
+                : `<button type="button" class="btn btn-sm btn-primary" data-match-sub="availability">Check Availability</button>
+                   <button type="button" class="btn btn-sm" id="btnUnlockFromLineup">🔒 Captain Login</button>`
+            }
           </div>
         </div>
       `;
@@ -2016,7 +2029,7 @@
         (m) => m.status === "completed" || M.evaluateMatchScore(m, season).courtsRecorded > 0
       );
       const conflicts = M.getLineupAvailabilityConflicts(match, allPlayers, store.state.availability);
-      const isDraft = match.lineupPublished === false && match.status !== "completed";
+      const isDraft = !M.isLineupPublished(match);
 
       let confirmedCount = 0;
       assignedSet.forEach((pid) => {
@@ -2028,9 +2041,9 @@
         isCap && match.status !== "completed"
           ? `<div class="lineup-publish-bar ${isDraft ? "is-draft" : ""}">
               <div>
-                <strong>${isDraft ? "📝 Draft Lineup (Hidden from Teammates)" : "📢 Lineup Published to Team"}</strong>
+                <strong>${isDraft ? "📝 Draft Lineup (Visible Only to Captains)" : "📢 Lineup Published to Team"}</strong>
                 <div style="font-size:0.78rem;opacity:0.9;margin-top:1px">
-                  ${isDraft ? "Tinker freely with pairings — teammates only see courts after you publish." : "Teammates can view their court assignments and tap to confirm their spot."}
+                  ${isDraft ? "Tinker freely with pairings — either captain can edit or publish when ready." : "Teammates can view their court assignments and tap to confirm their spot."}
                 </div>
               </div>
               <div class="btn-row">
@@ -3492,6 +3505,7 @@
       teamScore: "",
       notes: "",
       ballsAssignedTo: "",
+      lineupPublished: false,
       lineup: {}
     };
     const activeNames = store.state.players
@@ -4770,10 +4784,14 @@
         const idx = parseInt(idxStr, 10);
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
+        const keepPublished = M.isLineupPublished(match);
         const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
         if (!Array.isArray(nextLineup[slotKey])) nextLineup[slotKey] = [];
         nextLineup[slotKey][idx] = sel.value;
-        await runSave(() => store.upsertMatch({ ...match, lineup: nextLineup }), "Could not update lineup");
+        await runSave(
+          () => store.upsertMatch({ ...match, lineup: nextLineup, lineupPublished: keepPublished }),
+          "Could not update lineup"
+        );
       });
     });
 
@@ -4782,14 +4800,21 @@
         const slotKey = btn.getAttribute("data-toggle-default-line");
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
+        const keepPublished = M.isLineupPublished(match);
         const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
         if (M.isCourtDefaulted(match, slotKey)) {
           delete nextLineup[slotKey];
-          const ok = await runSave(() => store.upsertMatch({ ...match, lineup: nextLineup }), "Could not update lineup");
+          const ok = await runSave(
+            () => store.upsertMatch({ ...match, lineup: nextLineup, lineupPublished: keepPublished }),
+            "Could not update lineup"
+          );
           if (ok) showToast(`${slotKey} restored from Default`);
         } else {
           nextLineup[slotKey] = [M.DEFAULT_LINE_MARKER];
-          const ok = await runSave(() => store.upsertMatch({ ...match, lineup: nextLineup }), "Could not update lineup");
+          const ok = await runSave(
+            () => store.upsertMatch({ ...match, lineup: nextLineup, lineupPublished: keepPublished }),
+            "Could not update lineup"
+          );
           if (ok) showToast(`${slotKey} set to DEFAULT`);
         }
       });
@@ -4808,7 +4833,12 @@
       togglePublishBtn.addEventListener("click", async () => {
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
-        const nextPublished = match.lineupPublished === false ? true : false;
+        const currentlyPublished = M.isLineupPublished(match);
+        const nextPublished = !currentlyPublished;
+        if (nextPublished && !M.hasAnyLineupAssignment(match)) {
+          showToast("Assign at least one court (or Auto-Fill) before publishing the lineup.");
+          return;
+        }
         const ok = await runSave(
           () => store.upsertMatch({ ...match, lineupPublished: nextPublished }),
           "Could not update lineup visibility"
@@ -4824,6 +4854,10 @@
       pubAndTextBtn.addEventListener("click", async () => {
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
+        if (!M.hasAnyLineupAssignment(match)) {
+          showToast("Assign at least one court (or Auto-Fill) before publishing the lineup.");
+          return;
+        }
         const ok = await runSave(
           () => store.upsertMatch({ ...match, lineupPublished: true }),
           "Could not publish lineup"
@@ -4890,7 +4924,11 @@
           showToast("No open courts or no unassigned available players left to fill.");
           return;
         }
-        const ok = await runSave(() => store.upsertMatch({ ...match, lineup: res.lineup }), "Could not auto-fill lineup");
+        const keepPublished = M.isLineupPublished(match);
+        const ok = await runSave(
+          () => store.upsertMatch({ ...match, lineup: res.lineup, lineupPublished: keepPublished }),
+          "Could not auto-fill lineup"
+        );
         if (!ok) return;
         store.logAnalyticsEvent("auto_fill_used", { mode: ui.autoFillMode, filled_spots: res.filledSpots });
         const modeLabel = ui.autoFillMode === "strongest" ? "Strongest Lineup" : "Fair Rotation";
@@ -4911,7 +4949,10 @@
           return;
         }
         if (!global.confirm(`Clear the entire lineup for vs ${match.opponent}?`)) return;
-        const ok = await runSave(() => store.upsertMatch({ ...match, lineup: {} }), "Could not clear lineup");
+        const ok = await runSave(
+          () => store.upsertMatch({ ...match, lineup: {}, lineupPublished: false }),
+          "Could not clear lineup"
+        );
         if (ok) showToast("Lineup cleared");
       });
     }
