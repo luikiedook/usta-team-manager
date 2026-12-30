@@ -1323,9 +1323,10 @@
         weatherStripHtml = `<div class="hero-weather-strip is-muted">🌤️ ${esc(nextWeather.message)}</div>`;
       }
 
+      const nextLineupPublished = M.isLineupPublished(nextMatch);
       let playingBannerHtml = "";
       if (mePlayer) {
-        if (myCourt) {
+        if (myCourt && nextLineupPublished) {
           const courtFull = M.formatCourtLabel(myCourt.key);
           const withText = myCourt.partnerName ? ` with <strong>${esc(myCourt.partnerName)}</strong>` : "";
           playingBannerHtml = `
@@ -1337,21 +1338,16 @@
                 </button>
               </div>
             </div>`;
-        } else if (!heroLineupVisible) {
-          playingBannerHtml = `
-            <div class="playing-callout is-not-playing">
-              Captain is finalizing this week's lineup — tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> below so they know your availability.
-            </div>`;
-        } else if (assignedCount > 0) {
+        } else if (nextLineupPublished && assignedCount > 0) {
           const subNote = mySt === "available" ? " (marked available as sub)" : "";
           playingBannerHtml = `
             <div class="playing-callout is-not-playing">
               You are <strong>not in this week's lineup</strong>${subNote}.
             </div>`;
-        } else {
+        } else if (mySt === "pending") {
           playingBannerHtml = `
             <div class="playing-callout is-not-playing">
-              Lineup not posted yet — tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> below so your captain knows you can play.
+              Lineup not posted yet — tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> below so your captain knows your availability.
             </div>`;
         }
       }
