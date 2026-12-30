@@ -1367,7 +1367,8 @@
         tennisLinkUrl: DEFAULT_USTA_URL,
         teamNotice: "Courts 2-6 reserved this week — Doubles warms up at 1:30 PM; Singles starts right after as courts open.",
         captainPinHash: null, // Computed lazily for default PIN "1234"
-        defaultPinHint: "1234"
+        defaultPinHint: "1234",
+        teammateMessagingEnabled: true
       },
       seasons,
       players,

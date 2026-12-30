@@ -224,11 +224,19 @@
           return {
             currentPlayerId: parsed.currentPlayerId || "",
             isCaptainUnlocked: Boolean(parsed.isCaptainUnlocked),
+            isTeammateMessagingUnlocked: Boolean(parsed.isTeammateMessagingUnlocked),
+            memberPinHash: String(parsed.memberPinHash || ""),
             teamCode: id
           };
         }
       } catch (_) {}
-      return { currentPlayerId: "", isCaptainUnlocked: false, teamCode: id };
+      return {
+        currentPlayerId: "",
+        isCaptainUnlocked: false,
+        isTeammateMessagingUnlocked: false,
+        memberPinHash: "",
+        teamCode: id
+      };
     }
 
     saveSession(session) {
@@ -236,6 +244,8 @@
       const cleanSession = {
         currentPlayerId: String((session && session.currentPlayerId) || ""),
         isCaptainUnlocked: Boolean(session && session.isCaptainUnlocked),
+        isTeammateMessagingUnlocked: Boolean(session && session.isTeammateMessagingUnlocked),
+        memberPinHash: String((session && session.memberPinHash) || ""),
         teamCode: id
       };
       try {
@@ -655,6 +665,103 @@
       return hash === this.state.team.captainPinHash;
     }
 
+    async setTeammatePasscode(newPasscode) {
+      const cleanCode = String(newPasscode || "").trim();
+      if (cleanCode.length < 4) {
+        throw new Error("Team Passcode must be at least 4 characters.");
+      }
+      const oldHash = this.state.team.memberPinHash || "";
+      const hash = await global.CourtSideModels.hashPin(`member:${cleanCode}`);
+      const prevTeam = { ...this.state.team };
+
+      this.state.team.teammateMessagingEnabled = true;
+      this.state.team.memberPinHash = hash;
+
+      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
+        try {
+          await this._fbSetDoc(["teams", this.fb.teamId, "member_pins", hash], {
+            active: true,
+            updatedAt: this.fb.serverTimestamp()
+          });
+          if (oldHash && oldHash !== hash) {
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "member_pins", oldHash]).catch(() => {});
+          }
+          await this._fbWriteTeam();
+          // Backfill player_phones so all existing roster numbers are immediately available to verified teammates
+          for (const p of this.state.players || []) {
+            await this._fbSetDoc(["teams", this.fb.teamId, "player_phones", p.id], {
+              phone: String(p.phone || "").slice(0, 30),
+              updatedAt: this.fb.serverTimestamp()
+            });
+          }
+        } catch (err) {
+          this.state.team = prevTeam;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
+      }
+
+      this.persistLocal();
+      this.notify();
+    }
+
+    async disableTeammateMessaging() {
+      const oldHash = this.state.team.memberPinHash || "";
+      const prevTeam = { ...this.state.team };
+
+      this.state.team.teammateMessagingEnabled = false;
+      this.state.team.memberPinHash = "";
+
+      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
+        try {
+          await this._fbWriteTeam();
+          if (oldHash) {
+            await this._fbDeleteDoc(["teams", this.fb.teamId, "member_pins", oldHash]).catch(() => {});
+          }
+        } catch (err) {
+          this.state.team = prevTeam;
+          this.persistLocal();
+          this.notify();
+          throw err;
+        }
+      }
+
+      this.persistLocal();
+      this.notify();
+    }
+
+    async verifyTeammatePasscode(passcode) {
+      const cleanCode = String(passcode || "").trim();
+      if (!cleanCode) return false;
+      const hash = await global.CourtSideModels.hashPin(`member:${cleanCode}`);
+      if (this.mode === "firebase" && this.fb && this.fb.auth.currentUser) {
+        try {
+          const pinRef = this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "member_pins", hash);
+          const pinSnap = await this.fb.fsMod.getDoc(pinRef);
+          if (pinSnap.exists() && pinSnap.data().active === true) {
+            const uid = this.fb.auth.currentUser.uid;
+            await this.fb.fsMod.setDoc(
+              this.fb.fsMod.doc(this.fb.db, "teams", this.fb.teamId, "member_devices", uid),
+              { uid, pinHash: hash, grantedAt: this.fb.serverTimestamp() }
+            );
+            const curSession = this.getSession(this.fb.teamId);
+            curSession.isTeammateMessagingUnlocked = true;
+            curSession.memberPinHash = hash;
+            await this.saveSession(curSession);
+            await this._fbAttachTeammatePhoneListener({ waitForInitial: true });
+            return true;
+          }
+          return false;
+        } catch (err) {
+          console.warn("Firestore member passcode check failed:", err);
+          return false;
+        }
+      }
+      if (!this.state.team.memberPinHash) return true;
+      return hash === this.state.team.memberPinHash;
+    }
+
     async upsertSeason(season) {
       const prevSeasons = this.state.seasons.slice();
       const idx = this.state.seasons.findIndex((s) => s.id === season.id);
@@ -853,6 +960,7 @@
           }
           await this._fbDeleteDoc(["teams", this.fb.teamId, "players", playerId]);
           await this._fbDeleteDoc(["teams", this.fb.teamId, "player_contacts", playerId]);
+          await this._fbDeleteDoc(["teams", this.fb.teamId, "player_phones", playerId]).catch(() => {});
         } catch (err) {
           this.state.players = prevPlayers;
           this.state.matches = prevMatches;
@@ -911,6 +1019,7 @@
         for (const oldId of oldPlayerIds) {
           await this._fbDeleteDoc(["teams", this.fb.teamId, "players", oldId]);
           await this._fbDeleteDoc(["teams", this.fb.teamId, "player_contacts", oldId]);
+          await this._fbDeleteDoc(["teams", this.fb.teamId, "player_phones", oldId]).catch(() => {});
         }
         for (const key of removedAvailKeys) {
           await this._fbDeleteDoc(["teams", this.fb.teamId, "availability", key]);
@@ -1525,7 +1634,11 @@
       // Live listener on team document so PIN hint, team name, and active season sync across devices
       const teamUnsub = fsMod.onSnapshot(activeTeamRef, (snap) => {
         if (!snap.exists()) return;
-        this.state.team = { ...this.state.team, defaultPinHint: "", ...snap.data(), id: cleanTeamId };
+        const data = snap.data();
+        this.state.team = { ...this.state.team, defaultPinHint: "", ...data, id: cleanTeamId };
+        if (data.teammateMessagingEnabled !== true) {
+          this._fbDetachTeammatePhoneListener();
+        }
         this.rememberTeam(cleanTeamId, this.state.team.name || cleanTeamId);
         this.persistLocal();
         this.notify();
@@ -1570,7 +1683,34 @@
         }
       }
 
-      // Attach live snapshot listeners and track initial load so new devices don't flash empty/demo data
+      // Ensure verified teammate device stays synced with member_devices when teammate messaging is enabled
+      let shouldAttachTeammatePhones = false;
+      if (this.state.team && this.state.team.teammateMessagingEnabled === true && session.isTeammateMessagingUnlocked && !session.isCaptainUnlocked) {
+        const savedMemberHash = session.memberPinHash || "";
+        if (savedMemberHash) {
+          try {
+            const mPinRef = fsMod.doc(activeDb, "teams", cleanTeamId, "member_pins", savedMemberHash);
+            const mPinSnap = await fsMod.getDoc(mPinRef);
+            if (mPinSnap.exists() && mPinSnap.data().active === true) {
+              await fsMod.setDoc(
+                fsMod.doc(activeDb, "teams", cleanTeamId, "member_devices", curUid),
+                { uid: curUid, pinHash: savedMemberHash, grantedAt: fsMod.serverTimestamp() }
+              );
+              shouldAttachTeammatePhones = true;
+            } else {
+              session.isTeammateMessagingUnlocked = false;
+              session.memberPinHash = "";
+              this.saveSession(session);
+            }
+          } catch (memSyncErr) {
+            console.warn("Could not refresh teammate messaging grant:", memSyncErr);
+          }
+        }
+      } else if (session.isTeammateMessagingUnlocked && (!this.state.team || this.state.team.teammateMessagingEnabled !== true)) {
+        session.isTeammateMessagingUnlocked = false;
+        session.memberPinHash = "";
+        this.saveSession(session);
+      }
       const initialPromises = [];
       const attach = (colName, handler) => {
         let settled = false;
@@ -1680,6 +1820,9 @@
       });
 
       this._fbAttachCaptainContactListeners();
+      if (shouldAttachTeammatePhones) {
+        initialPromises.push(this._fbAttachTeammatePhoneListener({ waitForInitial: true }));
+      }
 
       // Wait for initial collection snapshots (capped at 6s so slow networks never hang)
       await Promise.race([
@@ -1692,6 +1835,57 @@
       this.persistLocal();
       this.notify();
       return true;
+    }
+
+    _fbDetachTeammatePhoneListener() {
+      if (this.fb && typeof this.fb.teammatePhoneUnsub === "function") {
+        try { this.fb.teammatePhoneUnsub(); } catch (_) {}
+        this.fb.teammatePhoneUnsub = null;
+      }
+    }
+
+    _fbAttachTeammatePhoneListener(options) {
+      const opts = options || {};
+      if (!this.fb) return Promise.resolve();
+      this._fbDetachTeammatePhoneListener();
+      return new Promise((resolve) => {
+        let settled = false;
+        const done = () => {
+          if (!settled) {
+            settled = true;
+            resolve();
+          }
+        };
+        const q = this.fb.fsMod.collection(this.fb.db, "teams", this.fb.teamId, "player_phones");
+        const unsub = this.fb.fsMod.onSnapshot(
+          q,
+          (snap) => {
+            const phones = new Map();
+            snap.forEach((d) => {
+              const data = d.data();
+              phones.set(d.id, String((data && data.phone) || ""));
+            });
+            this.state.players = this.state.players.map((p) => {
+              if (!phones.has(p.id)) return p;
+              return { ...p, phone: phones.get(p.id) || "" };
+            });
+            this.persistLocal();
+            this.notify();
+            done();
+          },
+          (err) => {
+            console.warn("Firestore listener (player_phones):", err.message);
+            done();
+          }
+        );
+        this.fb.teammatePhoneUnsub = unsub;
+        this.fb.unsubs.push(unsub);
+        if (opts.waitForInitial) {
+          setTimeout(done, 4000);
+        } else {
+          done();
+        }
+      });
     }
 
     _fbAttachCaptainContactListeners() {
@@ -1856,6 +2050,7 @@
           : [uid],
         defaultPinHint: String(this.state.team.defaultPinHint || "").slice(0, 12),
         pinSynced: Boolean(this.state.team.pinSynced),
+        teammateMessagingEnabled: Boolean(this.state.team.teammateMessagingEnabled),
         updatedAt: this.fb.serverTimestamp()
       });
     }
@@ -1876,6 +2071,10 @@
         phone: String(p.phone || "").slice(0, 30),
         email: String(p.email || "").slice(0, 100),
         notes: String(p.notes || "").slice(0, 300),
+        updatedAt: this.fb.serverTimestamp()
+      });
+      await this._fbSetDoc(["teams", this.fb.teamId, "player_phones", p.id], {
+        phone: String(p.phone || "").slice(0, 30),
         updatedAt: this.fb.serverTimestamp()
       });
     }

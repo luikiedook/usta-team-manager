@@ -17,6 +17,7 @@ rules_version = '2';
 //   - pinSynced: bool (optional, true once the team's PIN hash has been synced to captain_pins; once true, legacy PIN initialization is permanently closed)
 //   - teamNotice: string (optional, 0..280 chars; pinned team announcement banner, captain-only editable)
 //   - captainContactPhone: string (optional, 0..30 chars; opt-in captain contact phone for team members, captain-only editable)
+//   - teammateMessagingEnabled: bool (optional; opt-in toggle allowing passcode-verified teammates to read player_phones, captain-only editable)
 //   - updatedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/captain_pins
@@ -30,6 +31,19 @@ rules_version = '2';
 // Fields:
 //   - uid: string (required, immutable, == document ID)
 //   - pinHash: string (required, 16..128 chars, must match an active teams/{teamId}/captain_pins/{pinHash} doc)
+//   - grantedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/member_pins
+// Document ID: {pinHash} (client-computed SHA-256 hex or fallback hash of Teammate Passcode, 16..128 chars, [a-zA-Z0-9_-])
+// Fields:
+//   - active: bool (required)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/member_devices
+// Document ID: {uid} (Firebase Auth UID, must match request.auth.uid on write)
+// Fields:
+//   - uid: string (required, immutable, == document ID)
+//   - pinHash: string (required, 16..128 chars, must match an active teams/{teamId}/member_pins/{pinHash} doc)
 //   - grantedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/members
@@ -70,6 +84,12 @@ rules_version = '2';
 //   - phone: string (required, 0..30 chars)
 //   - email: string (required, 0..100 chars)
 //   - notes: string (required, 0..300 chars)
+//   - updatedAt: timestamp (required)
+//
+// Subcollection: teams/{teamId}/player_phones (Opt-in teammate-readable phone numbers only; strictly separate from player_contacts)
+// Document ID: {playerId}
+// Fields:
+//   - phone: string (required, 0..30 chars)
 //   - updatedAt: timestamp (required)
 //
 // Subcollection: teams/{teamId}/matches (Non-PII match & lineup info)
@@ -205,16 +225,63 @@ service cloud.firestore {
         isCaptainDevicePinActive(teamId, get(captainDevicePath(teamId, request.auth.uid)).data);
     }
 
+    function memberPinPath(teamId, pinHash) {
+      return /databases/$(database)/documents/teams/$(teamId)/member_pins/$(pinHash);
+    }
+
+    function memberDevicePath(teamId, uid) {
+      return /databases/$(database)/documents/teams/$(teamId)/member_devices/$(uid);
+    }
+
+    function hasActiveMemberPin(teamId, pinHash) {
+      let h = pinHash;
+      return isValidPinHash(h) &&
+        exists(memberPinPath(teamId, h)) &&
+        get(memberPinPath(teamId, h)).data.active == true;
+    }
+
+    function isMemberDevicePinActive(teamId, deviceData) {
+      let d = deviceData;
+      return d is map &&
+        'pinHash' in d &&
+        hasActiveMemberPin(teamId, d.pinHash);
+    }
+
+    function hasValidMemberDevice(teamId) {
+      return isAuthenticated() &&
+        exists(memberDevicePath(teamId, request.auth.uid)) &&
+        isMemberDevicePinActive(teamId, get(memberDevicePath(teamId, request.auth.uid)).data);
+    }
+
     function isTeamOwner(teamId) {
       return isAuthenticated() && teamExists(teamId) && teamDoc(teamId).ownerUid == request.auth.uid;
     }
 
+    function isTeamCaptainDoc(teamId, teamData) {
+      let t = teamData;
+      return t.ownerUid == request.auth.uid ||
+        request.auth.uid in t.captainUids ||
+        hasValidCaptainDevice(teamId);
+    }
+
+    // Completely independent of member_devices/member_pins (zero circular dependency)
     function isTeamCaptain(teamId) {
-      return isAuthenticated() && teamExists(teamId) && (
-        teamDoc(teamId).ownerUid == request.auth.uid ||
-        request.auth.uid in teamDoc(teamId).captainUids ||
-        hasValidCaptainDevice(teamId)
-      );
+      return isAuthenticated() && teamExists(teamId) &&
+        isTeamCaptainDoc(teamId, teamDoc(teamId));
+    }
+
+    // Reuses a single teamDoc() fetch to stay well under Firestore's get()/exists() budget on list queries
+    function canReadPlayerPhonesDoc(teamId, teamData) {
+      let t = teamData;
+      return t.ownerUid == request.auth.uid ||
+        request.auth.uid in t.captainUids ||
+        (t.get('teammateMessagingEnabled', false) == true && hasValidMemberDevice(teamId)) ||
+        hasValidCaptainDevice(teamId);
+    }
+
+    function canReadPlayerPhones(teamId) {
+      return isAuthenticated() && teamExists(teamId) &&
+        canReadPlayerPhonesDoc(teamId, teamDoc(teamId));
     }
 
     function isTeamMember(teamId) {
@@ -248,7 +315,7 @@ service cloud.firestore {
     // ---- Domain Validators (called on BOTH create and update) ----
 
     function isValidTeam(data) {
-      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'defaultPinHint', 'pinSynced', 'teamNotice', 'captainContactPhone', 'updatedAt']) &&
+      return hasOnlyAllowedFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'defaultPinHint', 'pinSynced', 'teamNotice', 'captainContactPhone', 'teammateMessagingEnabled', 'updatedAt']) &&
         hasRequiredFields(['name', 'homeFacility', 'activeSeasonId', 'tennisLinkUrl', 'ownerUid', 'captainUids', 'updatedAt']) &&
         isValidString(data.name, 1, 80) &&
         isValidString(data.homeFacility, 0, 120) &&
@@ -263,6 +330,7 @@ service cloud.firestore {
         (!('pinSynced' in data) || data.pinSynced is bool) &&
         (!('teamNotice' in data) || isValidMaxString(data.teamNotice, 280)) &&
         (!('captainContactPhone' in data) || isValidMaxString(data.captainContactPhone, 30)) &&
+        (!('teammateMessagingEnabled' in data) || data.teammateMessagingEnabled is bool) &&
         data.updatedAt is timestamp;
     }
 
@@ -275,6 +343,22 @@ service cloud.firestore {
     }
 
     function isValidCaptainDevice(data, uid) {
+      return hasOnlyAllowedFields(['uid', 'pinHash', 'grantedAt']) &&
+        hasRequiredFields(['uid', 'pinHash', 'grantedAt']) &&
+        data.uid == uid &&
+        isValidPinHash(data.pinHash) &&
+        data.grantedAt is timestamp;
+    }
+
+    function isValidMemberPin(data, pinHash) {
+      return isValidPinHash(pinHash) &&
+        hasOnlyAllowedFields(['active', 'updatedAt']) &&
+        hasRequiredFields(['active', 'updatedAt']) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidMemberDevice(data, uid) {
       return hasOnlyAllowedFields(['uid', 'pinHash', 'grantedAt']) &&
         hasRequiredFields(['uid', 'pinHash', 'grantedAt']) &&
         data.uid == uid &&
@@ -323,6 +407,13 @@ service cloud.firestore {
         isValidString(data.phone, 0, 30) &&
         isValidString(data.email, 0, 100) &&
         isValidString(data.notes, 0, 300) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPlayerPhone(data) {
+      return hasOnlyAllowedFields(['phone', 'updatedAt']) &&
+        hasRequiredFields(['phone', 'updatedAt']) &&
+        isValidString(data.phone, 0, 30) &&
         data.updatedAt is timestamp;
     }
 
@@ -479,6 +570,31 @@ service cloud.firestore {
         allow delete: if isOwner(uid) || isTeamOwner(teamId);
       }
 
+      // Synced Teammate Passcode hashes: single-doc lookup by exact hash only; never listable
+      match /member_pins/{pinHash} {
+        allow get: if isAuthenticated() && teamExists(teamId);
+        allow list: if false;
+        allow create, update: if isTeamCaptain(teamId) && isValidMemberPin(request.resource.data, pinHash);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      // Teammate messaging device grants proven by knowing an active Teammate Passcode hash.
+      // Safe to use isTeamCaptain here because isTeamCaptain never references member_devices/member_pins.
+      match /member_devices/{uid} {
+        allow get: if isOwner(uid) || isTeamCaptain(teamId);
+        allow list: if false;
+        allow create: if isOwner(uid) &&
+          teamExists(teamId) &&
+          isValidMemberDevice(request.resource.data, uid) &&
+          hasActiveMemberPin(teamId, request.resource.data.pinHash);
+        allow update: if isOwner(uid) &&
+          teamExists(teamId) &&
+          isValidMemberDevice(request.resource.data, uid) &&
+          request.resource.data.uid == resource.data.uid &&
+          hasActiveMemberPin(teamId, request.resource.data.pinHash);
+        allow delete: if isOwner(uid) || isTeamCaptain(teamId);
+      }
+
       match /members/{uid} {
         allow read: if isOwner(uid) || isTeamCaptain(teamId);
         allow create: if isOwner(uid) && teamExists(teamId) && isValidMember(request.resource.data, uid);
@@ -514,6 +630,14 @@ service cloud.firestore {
       match /player_contacts/{playerId} {
         allow read: if isTeamCaptain(teamId);
         allow create, update: if isTeamCaptain(teamId) && isValidPlayerContact(request.resource.data);
+        allow delete: if isTeamCaptain(teamId);
+      }
+
+      // Opt-in teammate phone numbers only (strictly separate from private email/notes in player_contacts).
+      // Readable by captains, or by passcode-verified teammates when teammateMessagingEnabled == true.
+      match /player_phones/{playerId} {
+        allow read: if canReadPlayerPhones(teamId);
+        allow create, update: if isTeamCaptain(teamId) && isValidPlayerPhone(request.resource.data);
         allow delete: if isTeamCaptain(teamId);
       }
 

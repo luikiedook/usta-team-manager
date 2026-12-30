@@ -644,6 +644,202 @@
     );
   }
 
+  function promptTeammatePasscode(onSuccess) {
+    openDialog(
+      "Unlock Team Texting",
+      `<p class="section-sub" style="margin:0 0 14px">Enter the 4-digit Team Passcode from your captain to start group texts. Saved on this phone so you only enter it once.</p>
+       <form id="memberPinForm" class="form-grid">
+         <div class="form-field full">
+           <label for="memberPinInput">Team Passcode</label>
+           <input id="memberPinInput" class="input" type="password" inputmode="numeric" autocomplete="off" placeholder="Enter Team Passcode" required />
+         </div>
+         <div id="memberPinErr" class="form-field full" style="color:var(--red);font-size:0.84rem;font-weight:700;display:none"></div>
+         <div class="form-field full btn-row" style="justify-content:flex-end">
+           <button type="button" class="btn" data-close-dlg>Cancel</button>
+           <button type="submit" class="btn btn-primary" id="memberPinSubmitBtn">Unlock Texting</button>
+         </div>
+       </form>`,
+      (body) => {
+        const input = body.querySelector("#memberPinInput");
+        const err = body.querySelector("#memberPinErr");
+        const submitBtn = body.querySelector("#memberPinSubmitBtn");
+        setTimeout(() => input && input.focus(), 40);
+        const closeBtn = body.querySelector("[data-close-dlg]");
+        if (closeBtn) closeBtn.addEventListener("click", closeDialog);
+        body.querySelector("#memberPinForm").addEventListener("submit", async (e) => {
+          e.preventDefault();
+          err.style.display = "none";
+          submitBtn.disabled = true;
+          submitBtn.textContent = "Checking...";
+          try {
+            const ok = await store.verifyTeammatePasscode(input.value);
+            if (ok) {
+              syncSessionFromStore();
+              store.logAnalyticsEvent("teammate_messaging_unlocked");
+              closeDialog();
+              showToast("Team texting unlocked on this phone");
+              if (typeof onSuccess === "function") onSuccess();
+            } else {
+              err.textContent = "Incorrect Team Passcode. Ask your captain and try again.";
+              err.style.display = "block";
+              submitBtn.disabled = false;
+              submitBtn.textContent = "Unlock Texting";
+              input.select();
+            }
+          } catch (ex) {
+            err.textContent = `Could not verify passcode: ${ex && ex.message ? ex.message : ex}`;
+            err.style.display = "block";
+            submitBtn.disabled = false;
+            submitBtn.textContent = "Unlock Texting";
+          }
+        });
+      }
+    );
+  }
+
+  function openTeammateMessageDialog({ mode, match }) {
+    if (!store.state || !store.state.team) return;
+    const isCap = ui.session.isCaptainUnlocked;
+    const enabled = Boolean(store.state.team.teammateMessagingEnabled);
+    if (!isCap && !enabled) {
+      showToast("Teammate group texting hasn't been enabled by your captain yet.");
+      return;
+    }
+    if (!isCap && store.mode === "firebase" && !ui.session.isTeammateMessagingUnlocked) {
+      promptTeammatePasscode(() => openTeammateMessageDialog({ mode, match }));
+      return;
+    }
+
+    const meId = ui.session.currentPlayerId;
+    const activePlayers = store.state.players.filter((p) => p.active !== false);
+    const assignedIds = mode === "lineup" && match ? M.getAssignedPlayerIds(match) : new Set();
+
+    const baseList =
+      mode === "lineup" && match
+        ? activePlayers.filter((p) => assignedIds.has(p.id) || p.isCaptain)
+        : activePlayers;
+
+    // Auto-exclude the sender's own phone/player ID
+    const recipients = baseList
+      .filter((p) => !meId || p.id !== meId)
+      .slice()
+      .sort((a, b) => (b.isCaptain ? 1 : 0) - (a.isCaptain ? 1 : 0) || a.name.localeCompare(b.name));
+
+    const excludedIds = new Set();
+    const isLineupMode = mode === "lineup" && Boolean(match);
+    const modalTitle = isLineupMode
+      ? `Text Lineup — vs ${match.opponent}`
+      : `Text Team — ${store.state.team.name || "Roster"}`;
+    const subject = isLineupMode
+      ? `${M.formatMatchDate(match.date)} vs ${match.opponent}`
+      : (store.state.team.name || "Team Group Text");
+
+    openDialog(
+      modalTitle,
+      `<p class="section-sub" style="margin:0 0 12px">
+         ${
+           isLineupMode
+             ? "Includes everyone playing in this lineup plus team captains. Tap any name to include or exclude."
+             : "Tap any name to include or exclude. Your own number is automatically excluded."
+         }
+       </p>
+       <div id="tmRecipChips" class="recipient-chips" style="margin-bottom:10px"></div>
+       <div id="tmMissingWarn" class="callout callout-warn" style="display:none;margin-bottom:10px;padding:9px 12px;font-size:0.82rem"></div>
+       <div class="form-field full" style="margin-bottom:12px">
+         <label for="tmMsgBody">Message (optional)</label>
+         <textarea id="tmMsgBody" class="textarea" rows="3" maxlength="800" placeholder="Type a message, or leave blank to type directly in your Messages app..."></textarea>
+       </div>
+       <div class="btn-row" style="justify-content:space-between;align-items:center">
+         <button type="button" class="btn btn-sm" id="btnTmCopyPhones">📋 Copy Numbers</button>
+         <div class="btn-row">
+           <button type="button" class="btn btn-sm" data-close-dlg>Close</button>
+           <a class="btn btn-sm btn-primary" id="btnTmOpenSms" href="#">💬 Open in Messages App</a>
+         </div>
+       </div>`,
+      (body) => {
+        const chipsWrap = body.querySelector("#tmRecipChips");
+        const warnBox = body.querySelector("#tmMissingWarn");
+        const msgInput = body.querySelector("#tmMsgBody");
+        const copyBtn = body.querySelector("#btnTmCopyPhones");
+        const smsLink = body.querySelector("#btnTmOpenSms");
+        const closeBtn = body.querySelector("[data-close-dlg]");
+        if (closeBtn) closeBtn.addEventListener("click", closeDialog);
+
+        const getSelected = () => recipients.filter((r) => !excludedIds.has(r.id));
+
+        const syncModalUi = () => {
+          chipsWrap.innerHTML = recipients.length
+            ? recipients
+                .map((r) => {
+                  const inc = !excludedIds.has(r.id);
+                  const hasPh = Boolean(M.normalizePhone(r.phone));
+                  const capTag = isLineupMode && r.isCaptain && !assignedIds.has(r.id) ? " (Cap)" : "";
+                  return `<button type="button" class="recipient-chip ${inc ? "selected" : ""}" data-tm-recip="${esc(r.id)}">
+                    <span>${inc ? "✓" : "+"}</span>
+                    <span>${esc(r.name)}${capTag}</span>
+                    ${hasPh ? "" : `<span style="color:#B45309;font-weight:700">(⚠️ no phone)</span>`}
+                  </button>`;
+                })
+                .join("")
+            : `<span style="color:var(--ink-500);font-size:0.84rem">No other teammates found.</span>`;
+
+          chipsWrap.querySelectorAll("[data-tm-recip]").forEach((btn) => {
+            btn.addEventListener("click", () => {
+              const id = btn.getAttribute("data-tm-recip");
+              if (excludedIds.has(id)) excludedIds.delete(id);
+              else excludedIds.add(id);
+              syncModalUi();
+            });
+          });
+
+          const selected = getSelected();
+          const phones = selected.map((r) => r.phone).filter((ph) => Boolean(M.normalizePhone(ph)));
+          const missing = selected.filter((r) => !M.normalizePhone(r.phone));
+
+          if (missing.length > 0) {
+            warnBox.style.display = "block";
+            warnBox.innerHTML = `⚠️ <strong>Missing phone number:</strong> ${esc(missing.map((r) => r.name).join(", "))} won't be included in the group text.`;
+          } else {
+            warnBox.style.display = "none";
+          }
+
+          copyBtn.textContent = `📋 Copy Numbers (${phones.length})`;
+          smsLink.textContent = `💬 Open in Messages App (${phones.length})`;
+          smsLink.setAttribute("href", MSG.buildSmsUri(phones, msgInput.value, subject));
+        };
+
+        msgInput.addEventListener("input", () => {
+          const phones = getSelected().map((r) => r.phone).filter((ph) => Boolean(M.normalizePhone(ph)));
+          smsLink.setAttribute("href", MSG.buildSmsUri(phones, msgInput.value, subject));
+        });
+
+        smsLink.addEventListener("click", (e) => {
+          const phones = getSelected().map((r) => r.phone).filter((ph) => Boolean(M.normalizePhone(ph)));
+          if (!phones.length) {
+            e.preventDefault();
+            showToast("No phone numbers available for the selected teammates.");
+            return;
+          }
+          store.logAnalyticsEvent("teammate_sms_opened", { mode: isLineupMode ? "lineup" : "team", count: phones.length });
+        });
+
+        copyBtn.addEventListener("click", async () => {
+          const phones = getSelected()
+            .map((r) => M.formatPhoneDisplay(r.phone))
+            .filter(Boolean);
+          if (!phones.length) {
+            showToast("No phone numbers found for the selected teammates.");
+            return;
+          }
+          await MSG.copyToClipboard(phones.join(", "));
+          showToast(`Copied ${phones.length} phone number${phones.length === 1 ? "" : "s"}!`);
+        });
+
+        syncModalUi();
+      }
+    );
+  }
+
   function nextAvailabilityStatus(current) {
     if (current === "available") return "maybe";
     if (current === "maybe") return "unavailable";
@@ -2261,6 +2457,10 @@
 
       const copyPreview = MSG.formatLineupText(match, season, store.state.players, store.state.team.name, ui.lineupOpts);
       const availSubs = groupedPlayers.available.filter((x) => !assignedSet.has(x.player.id));
+      const teammateMsgEnabled = Boolean(store.state.team && store.state.team.teammateMessagingEnabled);
+      const canTeammateTextLineup = Boolean(
+        !isCap && teammateMsgEnabled && M.isLineupPublished(match) && meId && assignedSet.has(meId)
+      );
 
       subBodyHtml = `
         ${publishBarHtml}
@@ -2281,6 +2481,9 @@
                      <button type="button" class="btn btn-sm" id="btnAutoFill">✨ Auto-Fill</button>
                    </div>
                    <button type="button" class="btn btn-sm btn-danger" id="btnClearLineup">Clear</button>`
+                : canTeammateTextLineup
+                ? `<button type="button" class="btn btn-sm btn-primary" id="btnTeammateTextLineup">💬 Text Lineup</button>
+                   <button type="button" class="btn btn-sm" id="btnUnlockFromLineup">🔒 Captain Login</button>`
                 : `<button type="button" class="btn btn-sm btn-primary" id="btnUnlockFromLineup">🔒 Unlock Captain Mode to Edit</button>`
             }
           </div>
@@ -2786,16 +2989,26 @@
           </div>`
         : "";
 
+    const teammateMsgEnabled = Boolean(store.state.team && store.state.team.teammateMessagingEnabled);
+    const showTextTeamBtn = Boolean(teammateMsgEnabled && store.state.players.length > 1);
+
     return `
       <section class="card">
         <div class="section-head">
           <div>
             <h2 class="section-title">Team Roster (${store.state.players.length})</h2>
             <p class="section-sub">
-              ${isCap ? "Captain Mode active — phone numbers & editing enabled. Tap your card to set your Singles / Doubles preference." : "Tap your card to set whether you prefer Singles, Doubles, or Both. Phone numbers stay private to captains."}
+              ${
+                isCap
+                  ? "Captain Mode active — phone numbers & editing enabled. Tap your card to set your Singles / Doubles preference."
+                  : teammateMsgEnabled
+                  ? "Tap your card to set Singles / Doubles preference, or tap Text Team to start a group text."
+                  : "Tap your card to set whether you prefer Singles, Doubles, or Both. Phone numbers stay private to captains."
+              }
             </p>
           </div>
           <div class="btn-row">
+            ${showTextTeamBtn ? `<button type="button" class="btn btn-sm ${isCap ? "" : "btn-primary"}" id="btnTeammateTextTeam">💬 Text Team</button>` : ""}
             ${
               isCap
                 ? `<button type="button" class="btn btn-sm btn-primary" id="btnAddPlayer">+ Add Player</button>`
@@ -3305,6 +3518,32 @@
                 : ""
             }
           </form>
+
+          <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
+
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:6px">
+            <div style="font-size:0.84rem;font-weight:800;color:var(--navy-900)">💬 Teammate Group Texting</div>
+            <span class="badge ${store.state.team.teammateMessagingEnabled ? "badge-win" : "badge-muted"}">
+              ${store.state.team.teammateMessagingEnabled ? "✓ Enabled (Passcode Protected)" : "Off (Captains Only)"}
+            </span>
+          </div>
+          <p style="margin:0 0 10px;font-size:0.79rem;color:var(--ink-500)">
+            Lets teammates tap <strong>Text Team</strong> (on the Team tab) or <strong>Text Lineup</strong> (when in a published lineup) after entering a 4-digit Team Passcode once. Private captain notes, emails, and opposing captain numbers always stay captain-only.
+          </p>
+          ${
+            isCap
+              ? `<div class="btn-row">
+                  <button type="button" class="btn btn-sm ${store.state.team.teammateMessagingEnabled ? "" : "btn-primary"}" id="btnSetTeammatePasscode">
+                    ${store.state.team.teammateMessagingEnabled ? "🔑 Change Team Passcode" : "🔓 Enable with Team Passcode"}
+                  </button>
+                  ${
+                    store.state.team.teammateMessagingEnabled
+                      ? `<button type="button" class="btn btn-sm btn-danger" id="btnDisableTeammateMsg">Turn Off</button>`
+                      : ""
+                  }
+                </div>`
+              : ""
+          }
 
           <hr style="border:none;border-top:1px solid var(--border);margin:16px 0" />
 
@@ -5016,7 +5255,22 @@
       });
     }
 
+    const teammateTextLineupBtn = root.querySelector("#btnTeammateTextLineup");
+    if (teammateTextLineupBtn) {
+      teammateTextLineupBtn.addEventListener("click", () => {
+        const match = store.state.matches.find((m) => m.id === ui.selectedMatchId) || null;
+        if (!match) return;
+        openTeammateMessageDialog({ mode: "lineup", match });
+      });
+    }
+
     // ---- Roster events ----
+    const teammateTextTeamBtn = root.querySelector("#btnTeammateTextTeam");
+    if (teammateTextTeamBtn) {
+      teammateTextTeamBtn.addEventListener("click", () => {
+        openTeammateMessageDialog({ mode: "team", match: null });
+      });
+    }
     const rosterPickNameBtn = root.querySelector("#btnRosterPickName");
     if (rosterPickNameBtn) {
       rosterPickNameBtn.addEventListener("click", () => openPlayerPickerDialog());
@@ -5509,6 +5763,90 @@
             });
           }
         );
+      });
+    }
+
+    const setMemberPinBtn = root.querySelector("#btnSetTeammatePasscode");
+    if (setMemberPinBtn) {
+      setMemberPinBtn.addEventListener("click", () => {
+        const isAlreadyOn = Boolean(store.state.team && store.state.team.teammateMessagingEnabled);
+        openDialog(
+          isAlreadyOn ? "Change Team Texting Passcode" : "Enable Teammate Group Texting",
+          `<p class="section-sub" style="margin:0 0 12px">Choose a simple 4+ digit Team Passcode (different from your Captain PIN) to share with your teammates. They only enter it once on their phone.</p>
+           <form id="setMemberPinForm" class="form-grid">
+             <div class="form-field full">
+               <label for="memberPassIn">Team Texting Passcode (4+ characters)</label>
+               <input id="memberPassIn" class="input" type="text" inputmode="numeric" minlength="4" maxlength="20" autocomplete="off" placeholder="e.g., 4040" required />
+             </div>
+             <div id="memberPassErr" class="form-field full" style="color:var(--red);font-size:0.84rem;font-weight:700;display:none"></div>
+             <div class="form-field full btn-row" style="justify-content:flex-end">
+               <button type="button" class="btn" data-close-dlg>Cancel</button>
+               <button type="submit" class="btn btn-primary" id="memberPassSubmitBtn">${isAlreadyOn ? "Update Passcode" : "Enable & Save Passcode"}</button>
+             </div>
+           </form>`,
+          (body) => {
+            const input = body.querySelector("#memberPassIn");
+            const errEl = body.querySelector("#memberPassErr");
+            const submitBtn = body.querySelector("#memberPassSubmitBtn");
+            setTimeout(() => input && input.focus(), 40);
+            const closeBtn = body.querySelector("[data-close-dlg]");
+            if (closeBtn) closeBtn.addEventListener("click", closeDialog);
+            body.querySelector("#setMemberPinForm").addEventListener("submit", async (e) => {
+              e.preventDefault();
+              const codeVal = input.value.trim();
+              if (codeVal.length < 4) {
+                errEl.textContent = "Passcode must be at least 4 characters.";
+                errEl.style.display = "block";
+                return;
+              }
+              errEl.style.display = "none";
+              submitBtn.disabled = true;
+              submitBtn.textContent = "Syncing...";
+              try {
+                await store.setTeammatePasscode(codeVal);
+                store.logAnalyticsEvent("teammate_messaging_configured", { enabled: true });
+                const shareWithCode = `${store.state.team.name || "Our Team"} app link:\n${getShareUrl()}\n\nTeam Texting Passcode: ${codeVal}`;
+                openDialog(
+                  "Teammate Texting Enabled!",
+                  `<p class="section-sub" style="margin:0 0 12px">Your teammates can now tap <strong>Text Team</strong> or <strong>Text Lineup</strong> (when in a published lineup) using passcode <strong>${esc(codeVal)}</strong>.</p>
+                   <div class="btn-row" style="justify-content:flex-end">
+                     <button type="button" class="btn" data-close-dlg>Done</button>
+                     <button type="button" class="btn btn-primary" id="btnCopyLinkAndCode">📋 Copy Link + Passcode</button>
+                   </div>`,
+                  (b2) => {
+                    const c2 = b2.querySelector("[data-close-dlg]");
+                    if (c2) c2.addEventListener("click", closeDialog);
+                    const cpBtn = b2.querySelector("#btnCopyLinkAndCode");
+                    if (cpBtn) {
+                      cpBtn.addEventListener("click", async () => {
+                        await MSG.copyToClipboard(shareWithCode);
+                        showToast("Copied team link + passcode!");
+                        closeDialog();
+                      });
+                    }
+                  }
+                );
+              } catch (err) {
+                errEl.textContent = `Could not enable teammate texting: ${err && err.message ? err.message : err}`;
+                errEl.style.display = "block";
+                submitBtn.disabled = false;
+                submitBtn.textContent = isAlreadyOn ? "Update Passcode" : "Enable & Save Passcode";
+              }
+            });
+          }
+        );
+      });
+    }
+
+    const disableMemberMsgBtn = root.querySelector("#btnDisableTeammateMsg");
+    if (disableMemberMsgBtn) {
+      disableMemberMsgBtn.addEventListener("click", async () => {
+        if (!global.confirm("Turn off teammate group texting? Teammates will no longer be able to launch group texts from the app.")) return;
+        const ok = await runSave(() => store.disableTeammateMessaging(), "Could not disable teammate texting");
+        if (ok) {
+          store.logAnalyticsEvent("teammate_messaging_configured", { enabled: false });
+          showToast("Teammate group texting turned off");
+        }
       });
     }
 
