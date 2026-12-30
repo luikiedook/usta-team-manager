@@ -200,6 +200,30 @@
   }
 
   /**
+   * Matches only formatted phone strings with actual separators or parentheses
+   * (e.g. "512-555-1234", "(512) 555-1234", "512.555.1234") — NEVER bare 8-12 digit
+   * USTA membership numbers like "2019828422".
+   */
+  function isFormattedPhoneCell(str) {
+    const s = String(str || "").trim();
+    if (!s) return false;
+    return /^(?:\+?1[-.\s]?)?(?:\(\d{3}\)[-.\s]*|\d{3}[-.\s]+)\d{3}[-.\s]+\d{4}$/.test(s);
+  }
+
+  /**
+   * Cleans a value read directly from an identified "Phone" column.
+   * Rejects empty cells, non-phone tokens, or values that accidentally equal the row's USTA#.
+   */
+  function sanitizeExplicitPhoneCell(str, ustaDigits) {
+    const raw = String(str || "").trim();
+    if (!raw) return "";
+    const digits = raw.replace(/\D/g, "");
+    if (digits.length < 7 || digits.length > 15) return "";
+    if (ustaDigits && digits === ustaDigits) return "";
+    return raw;
+  }
+
+  /**
    * Extracts Captain / Co-Captain metadata (name -> email/phone) from TennisLink HTML roster/summary exports.
    */
   function extractTennisLinkCaptains(rawText) {
@@ -224,7 +248,7 @@
           rows.slice(1).forEach((r) => {
             const name = flipLastFirst(r[0] || "").toLowerCase();
             if (!name) return;
-            const phoneCell = r.find((c) => /\d{3}[-.\s)]*\d{3}[-.\s]*\d{4}/.test(c)) || "";
+            const phoneCell = r.find((c) => isFormattedPhoneCell(c)) || "";
             const emailCell = r.find((c) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c)) || "";
             map[name] = { isCaptain: true, phone: phoneCell, email: emailCell };
           });
@@ -237,7 +261,7 @@
               if ((col === "captain" || col === "co-captain") && nextRow[idx]) {
                 const cell = nextRow[idx];
                 const emailMatch = cell.match(/[^\s@]+@[^\s@]+\.[^\s@]+/);
-                const phoneMatch = cell.match(/\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
+                const phoneMatch = cell.match(/(?:\+?1[-.\s]?)?(?:\(\d{3}\)[-.\s]*|\d{3}[-.\s]+)\d{3}[-.\s]+\d{4}/);
                 const cutIdx = Math.min(
                   phoneMatch ? phoneMatch.index : cell.length,
                   emailMatch ? emailMatch.index : cell.length
@@ -576,7 +600,11 @@
         headerIdx = i;
         const nameIndices = [];
         lowered.forEach((col, idx) => {
-          if (col.includes("name") || col === "player") {
+          if (col.includes("usta") || col === "id" || col === "member #" || col.includes("member id")) {
+            if (colMap.ustaId === undefined) colMap.ustaId = idx;
+          } else if (col.includes("expir")) {
+            if (colMap.expiry === undefined) colMap.expiry = idx;
+          } else if (col.includes("name") || col === "player") {
             nameIndices.push(idx);
             if (colMap.name === undefined) colMap.name = idx;
           } else if (col.includes("ntrp") || col.includes("rating") || col.includes("level")) {
@@ -602,14 +630,17 @@
     const playersByKey = new Map();
     const warnings = [];
 
-    const pushParsedPlayer = (rawName, rating, cityState, phone, email, preferredCourt) => {
+    const pushParsedPlayer = (rawName, rating, cityState, phone, email, preferredCourt, ustaNumber) => {
       const cleanName = flipLastFirst(rawName).replace(/\s*\(C\)\s*$/i, "").trim();
       if (!cleanName || cleanName.length < 2) return;
       if (/^(player name|player|name|ntrp|total|none)$/i.test(cleanName)) return;
       const key = cleanName.toLowerCase();
       const capMeta = captainMap[key];
       const isCaptain = /\(C\)|\bCaptain\b/i.test(rawName) || Boolean(capMeta && capMeta.isCaptain);
-      const finalPhone = String(phone || "").trim() || (capMeta && capMeta.phone) || "";
+      const cleanUsta = String(ustaNumber || "").replace(/\D/g, "");
+      const rawPhone = sanitizeExplicitPhoneCell(phone, cleanUsta);
+      const capPhone = capMeta && capMeta.phone ? sanitizeExplicitPhoneCell(capMeta.phone, cleanUsta) : "";
+      const finalPhone = rawPhone || capPhone || "";
       const finalEmail = String(email || "").trim() || (capMeta && capMeta.email) || "";
       const finalCity = String(cityState || "").trim() || defaultCityState;
 
@@ -618,11 +649,12 @@
         if (!existing.phone && finalPhone) existing.phone = finalPhone;
         if (!existing.email && finalEmail) existing.email = finalEmail;
         if (!existing.cityState && finalCity) existing.cityState = finalCity;
+        if (!existing.ustaNumber && cleanUsta) existing.ustaNumber = cleanUsta;
         if (isCaptain) existing.isCaptain = true;
         return;
       }
 
-      playersByKey.set(key, {
+      const playerObj = {
         id: global.CourtSideModels.uid("p"),
         name: cleanName,
         ntrp: rating ? rating.ntrp : "4.0",
@@ -636,7 +668,9 @@
         phone: finalPhone,
         email: finalEmail,
         notes: ""
-      });
+      };
+      if (cleanUsta) playerObj.ustaNumber = cleanUsta;
+      playersByKey.set(key, playerObj);
     };
 
     dataRows.forEach((row) => {
@@ -664,29 +698,32 @@
         return;
       }
 
+      const ustaNumber = colMap.ustaId !== undefined ? String(row[colMap.ustaId] || "").replace(/\D/g, "") : "";
       let name = colMap.name !== undefined ? row[colMap.name] : "";
       let rating = colMap.rating !== undefined ? parseNtrpToken(row[colMap.rating], { allowBareInteger: true }) : null;
       let cityState = colMap.city !== undefined ? (row[colMap.city] || "") : "";
-      let phone = colMap.phone !== undefined ? (row[colMap.phone] || "") : "";
+      let phone = colMap.phone !== undefined ? sanitizeExplicitPhoneCell(row[colMap.phone], ustaNumber) : "";
       let email = colMap.email !== undefined ? (row[colMap.email] || "") : "";
       let preferredCourt = colMap.pref !== undefined ? (row[colMap.pref] || "") : "";
 
-      // Pattern fallback across all cells
-      row.forEach((cell) => {
-        if (!rating && parseNtrpToken(cell)) {
+      // Pattern fallback ONLY for columns not explicitly mapped in the header,
+      // and NEVER pull phone numbers from USTA# or other unformatted numeric columns.
+      row.forEach((cell, idx) => {
+        if (idx === colMap.ustaId || idx === colMap.expiry) return;
+        if (colMap.rating === undefined && !rating && parseNtrpToken(cell)) {
           rating = parseNtrpToken(cell);
-        } else if (!email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cell)) {
+        } else if (colMap.email === undefined && !email && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cell)) {
           email = cell;
-        } else if (!phone && /\d{3}[-.\s)]*\d{3}[-.\s]*\d{4}/.test(cell)) {
+        } else if (colMap.phone === undefined && !phone && isFormattedPhoneCell(cell)) {
           phone = cell;
-        } else if (!name && /[a-zA-Z]{2,}/.test(cell) && !parseNtrpToken(cell) && !/^\d+-\d+$/.test(cell)) {
+        } else if (colMap.name === undefined && !name && /[a-zA-Z]{2,}/.test(cell) && !parseNtrpToken(cell) && !/^\d+-\d+$/.test(cell)) {
           name = cell;
-        } else if (!cityState && /^[A-Za-z\s.-]+,\s*[A-Z]{2}$/.test(cell)) {
+        } else if (colMap.city === undefined && !cityState && /^[A-Za-z\s.-]+,\s*[A-Z]{2}$/.test(cell)) {
           cityState = cell;
         }
       });
 
-      pushParsedPlayer(name, rating, cityState, phone, email, preferredCourt);
+      pushParsedPlayer(name, rating, cityState, phone, email, preferredCourt, ustaNumber);
     });
 
     const players = Array.from(playersByKey.values());

@@ -2604,8 +2604,18 @@
     const meId = ui.session.currentPlayerId;
     const q = ui.rosterSearch.trim().toLowerCase();
 
+    const hasValidPhone = (p) => Boolean(p && M.normalizePhone(p.phone));
+    const missingPhonePlayers = store.state.players
+      .filter((p) => p.active !== false && !hasValidPhone(p))
+      .slice()
+      .sort((a, b) => a.name.localeCompare(b.name));
+    const missingPhoneCount = missingPhonePlayers.length;
+
     const inactiveCount = store.state.players.filter((p) => p.active === false).length;
     if (ui.rosterFilter === "inactive" && inactiveCount === 0) {
+      ui.rosterFilter = "all";
+    }
+    if (ui.rosterFilter === "missing_phone" && (!isCap || missingPhoneCount === 0)) {
       ui.rosterFilter = "all";
     }
 
@@ -2617,6 +2627,7 @@
         }
         if (isInactive && !q) return false;
         if (q && !p.name.toLowerCase().includes(q)) return false;
+        if (ui.rosterFilter === "missing_phone") return !hasValidPhone(p);
         if (ui.rosterFilter === "singles") return p.preferredCourt === "Singles" || p.preferredCourt === "Both";
         if (ui.rosterFilter === "doubles") return p.preferredCourt === "Doubles" || p.preferredCourt === "Both";
         if (ui.rosterFilter === "captains") return p.isCaptain;
@@ -2651,6 +2662,7 @@
             </div>`
           : "";
         const isInactive = p.active === false;
+        const playerHasPhone = hasValidPhone(p);
         return `
           <div class="player-card ${isMe ? "is-me" : ""} ${isInactive ? "is-inactive" : ""}">
             <div class="player-card-head">
@@ -2660,6 +2672,7 @@
                   ${isMe ? `<span class="badge badge-ntrp" style="margin-left:5px">You</span>` : ""}
                   ${p.isCaptain ? `<span class="badge badge-captain" style="margin-left:5px">Captain</span>` : ""}
                   ${isInactive ? `<span class="badge badge-loss" style="margin-left:5px">Inactive</span>` : ""}
+                  ${isCap && !isInactive && !playerHasPhone ? `<span class="badge badge-needs-score" style="margin-left:5px">⚠️ Missing Phone</span>` : ""}
                 </div>
                 <div style="font-size:0.8rem;color:var(--ink-500);margin-top:2px">
                   Prefers: <strong>${esc(curPref)}</strong>${p.cityState ? ` • ${esc(p.cityState)}` : ""}
@@ -2673,7 +2686,11 @@
             ${
               isCap
                 ? `<div style="font-size:0.83rem;color:var(--ink-700)">
-                    <div>📱 ${p.phone ? esc(M.formatPhoneDisplay(p.phone)) : '<span style="color:var(--ink-400)">No phone added</span>'}</div>
+                    <div>📱 ${
+                      playerHasPhone
+                        ? esc(M.formatPhoneDisplay(p.phone))
+                        : '<span style="color:#B45309;font-weight:700">Missing phone number</span>'
+                    }</div>
                     ${p.notes ? `<div style="color:var(--ink-500);margin-top:3px">📝 ${esc(p.notes)}</div>` : ""}
                   </div>`
                 : ""
@@ -2695,7 +2712,11 @@
             ${
               isCap
                 ? `<div class="btn-row">
-                    ${smsHref ? `<a class="btn btn-sm btn-primary" href="${esc(smsHref)}">💬 Text</a>` : ""}
+                    ${
+                      smsHref
+                        ? `<a class="btn btn-sm btn-primary" href="${esc(smsHref)}">💬 Text</a>`
+                        : `<button type="button" class="btn btn-sm btn-volt" data-edit-player="${esc(p.id)}">+ Add Phone</button>`
+                    }
                     <button type="button" class="btn btn-sm" data-edit-player="${esc(p.id)}">Edit</button>
                   </div>`
                 : ""
@@ -2712,6 +2733,20 @@
               <div class="unanswered-banner-sub">Pick your name so you can update your preference right on your card.</div>
             </div>
             <button type="button" class="btn btn-sm btn-primary" id="btnRosterPickName">Pick Your Name</button>
+          </div>`
+        : "";
+
+    const missingPhoneBannerHtml =
+      isCap && missingPhoneCount > 0
+        ? `<div class="callout callout-warn" style="margin-bottom:14px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+            <div>
+              <strong>⚠️ ${missingPhoneCount} player${missingPhoneCount === 1 ? " is" : "s are"} missing a phone number:</strong>
+              ${esc(missingPhonePlayers.map((p) => p.name).join(", "))}.
+              <div style="font-size:0.79rem;margin-top:2px;opacity:0.9">They won't receive group texts until a phone number is added.</div>
+            </div>
+            <button type="button" class="btn btn-sm" data-rfilter="${ui.rosterFilter === "missing_phone" ? "all" : "missing_phone"}">
+              ${ui.rosterFilter === "missing_phone" ? "Show All Players" : `Show Missing (${missingPhoneCount})`}
+            </button>
           </div>`
         : "";
 
@@ -2734,6 +2769,7 @@
         </div>
 
         ${pickMePromptHtml}
+        ${missingPhoneBannerHtml}
 
         <div class="btn-row" style="margin-bottom:14px;justify-content:space-between">
           <input id="rosterSearchInput" class="input" style="max-width:300px" type="search" placeholder="Search player name..." value="${esc(ui.rosterSearch)}" />
@@ -2742,6 +2778,7 @@
             <button type="button" class="seg-btn ${ui.rosterFilter === "singles" ? "active" : ""}" data-rfilter="singles">Singles</button>
             <button type="button" class="seg-btn ${ui.rosterFilter === "doubles" ? "active" : ""}" data-rfilter="doubles">Doubles</button>
             <button type="button" class="seg-btn ${ui.rosterFilter === "captains" ? "active" : ""}" data-rfilter="captains">Captains</button>
+            ${isCap && missingPhoneCount > 0 ? `<button type="button" class="seg-btn ${ui.rosterFilter === "missing_phone" ? "active" : ""}" data-rfilter="missing_phone">⚠️ Missing # (${missingPhoneCount})</button>` : ""}
             ${inactiveCount > 0 ? `<button type="button" class="seg-btn ${ui.rosterFilter === "inactive" ? "active" : ""}" data-rfilter="inactive">Inactive (${inactiveCount})</button>` : ""}
           </div>
         </div>
@@ -2922,14 +2959,27 @@
                   ${tplData.recipients
                     .map((r) => {
                       const included = !ui.msgExcludedIds.has(r.id);
+                      const hasRecipPhone = Boolean(M.normalizePhone(r.phone));
                       return `<button type="button" class="recipient-chip ${included ? "selected" : ""}" data-toggle-recip="${esc(r.id)}">
                         <span>${included ? "✓" : "+"}</span>
                         <span>${esc(r.name)}</span>
-                        ${r.phone ? "" : `<span style="color:var(--clay)">(no #)</span>`}
+                        ${hasRecipPhone ? "" : `<span style="color:#B45309;font-weight:700">(⚠️ no phone)</span>`}
                       </button>`;
                     })
                     .join("")}
                 </div>
+                ${
+                  (() => {
+                    const missingRecips = ui.msgAudience !== "opposing"
+                      ? activeRecipients.filter((r) => !M.normalizePhone(r.phone))
+                      : [];
+                    return missingRecips.length > 0
+                      ? `<div class="callout callout-warn" style="margin-top:8px;padding:9px 12px;font-size:0.82rem">
+                          ⚠️ <strong>Missing phone number:</strong> ${esc(missingRecips.map((r) => r.name).join(", "))} won't be included when opening your Messages app or copying phone numbers. Add their number on the Team tab.
+                        </div>`
+                      : "";
+                  })()
+                }
               </div>`
             : ""
         }
@@ -3035,22 +3085,38 @@
           </div>`;
       }
       if (ui.syncSubTab === "roster" && ui.syncPreview.players && ui.syncPreview.players.length) {
+        const normP = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
+        const existingByNorm = new Map(store.state.players.map((p) => [normP(p.name), p]));
+        let mergePlayerUpdates = 0;
+        const blankInFilePlayers = [];
         const rows = ui.syncPreview.players
-          .map(
-            (p) => `
+          .map((p) => {
+            const ex = existingByNorm.get(normP(p.name));
+            if (ex) mergePlayerUpdates++;
+            const incHasPhone = Boolean(M.normalizePhone(p.phone));
+            if (!incHasPhone) blankInFilePlayers.push(p);
+            const incUstaDigits = String(p.ustaNumber || "").replace(/\D/g, "");
+            const exPhoneDigits = ex ? String(ex.phone || "").replace(/\D/g, "") : "";
+            const exWasUstaId = Boolean(incUstaDigits && incUstaDigits.length >= 8 && exPhoneDigits === incUstaDigits);
+            const exHasValidPhone = Boolean(ex && M.normalizePhone(ex.phone) && !exWasUstaId);
+            let phoneCellHtml = "";
+            if (incHasPhone) {
+              phoneCellHtml = esc(M.formatPhoneDisplay(p.phone));
+            } else if (exWasUstaId) {
+              phoneCellHtml = `<span class="badge badge-needs-score">⚠️ Missing phone (clears USTA# on merge)</span>`;
+            } else if (exHasValidPhone) {
+              phoneCellHtml = `<span class="badge badge-muted">Blank in file (keeps ${esc(M.formatPhoneDisplay(ex.phone))})</span>`;
+            } else {
+              phoneCellHtml = `<span class="badge badge-needs-score">⚠️ Missing phone</span>`;
+            }
+            return `
             <tr>
               <td><strong>${esc(p.name)}</strong>${p.isCaptain ? ` <span class="badge badge-captain">Cap</span>` : ""}</td>
               <td>${esc(p.cityState)}</td>
-              <td>${esc(p.phone)}</td>
-            </tr>`
-          )
+              <td>${phoneCellHtml}</td>
+            </tr>`;
+          })
           .join("");
-        const normP = (s) => String(s || "").trim().toLowerCase().replace(/\s+/g, " ");
-        const existingNames = new Set(store.state.players.map((p) => normP(p.name)));
-        let mergePlayerUpdates = 0;
-        ui.syncPreview.players.forEach((inc) => {
-          if (existingNames.has(normP(inc.name))) mergePlayerUpdates++;
-        });
         const mergePlayerAdds = ui.syncPreview.players.length - mergePlayerUpdates;
         previewHtml += `
           <div style="margin-top:14px">
@@ -3059,6 +3125,11 @@
               ${
                 store.state.players.length > 0
                   ? `<br/><strong>Merge &amp; Update (Recommended):</strong> Updates ${mergePlayerUpdates} existing &amp; adds ${mergePlayerAdds} new while keeping saved phone numbers, notes, lineups &amp; availability.`
+                  : ""
+              }
+              ${
+                blankInFilePlayers.length > 0
+                  ? `<br/><span style="color:#B45309;font-weight:700">⚠️ Missing phone number in file (${blankInFilePlayers.length}):</span> ${esc(blankInFilePlayers.map((p) => p.name).join(", "))} — left blank (never filled from USTA#).`
                   : ""
               }
             </div>

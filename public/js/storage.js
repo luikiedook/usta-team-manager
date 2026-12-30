@@ -870,7 +870,11 @@
       const removedAvailKeys = [];
       const modifiedMatches = [];
 
-      this.state.players = (incomingPlayers || []).slice();
+      this.state.players = (incomingPlayers || []).map((inc) => {
+        const copy = { ...inc };
+        delete copy.ustaNumber;
+        return copy;
+      });
 
       // Clear removed players from all match lineups
       this.state.matches.forEach((m) => {
@@ -930,8 +934,14 @@
       (incomingPlayers || []).forEach((inc) => {
         const key = norm(inc.name);
         if (!key) return;
+        const incUstaDigits = String(inc.ustaNumber || "").replace(/\D/g, "");
         const ex = existingByName.get(key);
         if (ex) {
+          const exPhoneDigits = String(ex.phone || "").replace(/\D/g, "");
+          const exPhoneWasUstaId = Boolean(
+            incUstaDigits && incUstaDigits.length >= 8 && exPhoneDigits === incUstaDigits
+          );
+          const preservedPhone = exPhoneWasUstaId ? "" : (ex.phone || "");
           const merged = {
             ...ex,
             name: inc.name || ex.name,
@@ -940,15 +950,17 @@
             isCaptain: Boolean(ex.isCaptain || inc.isCaptain),
             active: true,
             cityState: inc.cityState || ex.cityState || "",
-            phone: inc.phone || ex.phone || "",
+            phone: inc.phone || preservedPhone,
             email: inc.email || ex.email || ""
           };
+          delete merged.ustaNumber;
           const idx = this.state.players.findIndex((p) => p.id === ex.id);
           if (idx >= 0) this.state.players[idx] = merged;
           touched.push(merged);
           updated += 1;
         } else {
           const created = { ...inc, active: true };
+          delete created.ustaNumber;
           this.state.players.push(created);
           existingByName.set(key, created);
           touched.push(created);
