@@ -1307,20 +1307,22 @@
       const myCourt = meId ? getPlayerCourtInMatch(nextMatch, meId) : null;
       const heroMapsUrl = M.buildMapsUrl(nextMatch.location, nextMatch.address);
       const heroSaved = Boolean(ui.savedMatchIds[nextMatch.id]);
-      const nextWeather = requestMatchWeather(nextMatch);
+      const nextDaysOut = WX && nextMatch.date ? WX.getDaysUntilMatch(nextMatch.date) : null;
+      const withinWeatherWindow = nextDaysOut !== null && nextDaysOut >= 0 && nextDaysOut <= 7;
+      const nextWeather = withinWeatherWindow ? requestMatchWeather(nextMatch) : null;
 
       let weatherStripHtml = "";
-      if (!nextWeather) {
-        weatherStripHtml = `<div class="hero-weather-strip is-muted">⛅ Checking match-time weather...</div>`;
-      } else if (nextWeather.status === "ok") {
-        const rainRiskCls = nextWeather.rainChance >= 40 ? "is-rain-risk" : "";
-        weatherStripHtml = `
-          <div class="hero-weather-strip ${rainRiskCls}">
-            <span>${nextWeather.icon} <strong>${esc(nextWeather.condition)}</strong> • ${esc(nextWeather.tempText)} • ${nextWeather.rainChance}% rain • ${nextWeather.windMph} mph wind</span>
-            <span class="weather-meta-tag">Match-time forecast</span>
-          </div>`;
-      } else if (nextWeather.status === "too_far") {
-        weatherStripHtml = `<div class="hero-weather-strip is-muted">🌤️ ${esc(nextWeather.message)}</div>`;
+      if (withinWeatherWindow) {
+        if (!nextWeather) {
+          weatherStripHtml = `<div class="hero-weather-strip is-muted">⛅ Checking match-time weather...</div>`;
+        } else if (nextWeather.status === "ok") {
+          const rainRiskCls = nextWeather.rainChance >= 40 ? "is-rain-risk" : "";
+          weatherStripHtml = `
+            <div class="hero-weather-strip ${rainRiskCls}">
+              <span>${nextWeather.icon} <strong>${esc(nextWeather.condition)}</strong> • ${esc(nextWeather.tempText)} • ${nextWeather.rainChance}% rain • ${nextWeather.windMph} mph wind</span>
+              <span class="weather-meta-tag">Match-time forecast</span>
+            </div>`;
+        }
       }
 
       const nextLineupPublished = M.isLineupPublished(nextMatch);
@@ -1352,12 +1354,41 @@
         }
       }
 
+      const hasFormatOverride = Boolean(
+        nextMatch.formatOverride &&
+        (nextMatch.formatOverride.singlesCount !== undefined || nextMatch.formatOverride.doublesCount !== undefined)
+      );
+      const todayIso = M.getLocalTodayIso();
+      const nextIsTodayOrPast = Boolean(nextMatch.date && nextMatch.date <= todayIso);
+      const heroStatPills = [];
+      if (availCount > 0) heroStatPills.push(`<span class="hero-stat-pill">✅ ${availCount} Yes</span>`);
+      if (maybeCount > 0) heroStatPills.push(`<span class="hero-stat-pill">🤔 ${maybeCount} Maybe</span>`);
+      if (outCount > 0) heroStatPills.push(`<span class="hero-stat-pill">❌ ${outCount} No</span>`);
+      if (nextLineupPublished) {
+        heroStatPills.push(`<span class="hero-stat-pill">🎾 Lineup: ${assignedCount}/${needed}</span>`);
+        if (assignedCount > 0) {
+          heroStatPills.push(`<span class="hero-stat-pill">✓ Confirmed: ${confirmedCount}/${assignedCount}</span>`);
+        }
+      } else if (isCap && assignedCount > 0) {
+        heroStatPills.push(`<span class="hero-stat-pill">🎾 Lineup: ${assignedCount}/${needed} (Draft)</span>`);
+      }
+      if (isCap && heroConflicts && (heroConflicts.unavailable.length > 0 || heroConflicts.inactive.length > 0)) {
+        heroStatPills.push(
+          `<button type="button" class="hero-stat-pill hero-stat-btn" style="background:#FEE2E2;color:#991B1B;border-color:#FCA5A5" data-open-match="${esc(nextMatch.id)}|lineup">⚠️ ${heroConflicts.unavailable.length + heroConflicts.inactive.length} Lineup Conflict</button>`
+        );
+      }
+      if (isCap && heroNotesCount > 0) {
+        heroStatPills.push(
+          `<button type="button" class="hero-stat-pill hero-stat-btn" data-open-match="${esc(nextMatch.id)}|availability">📝 ${heroNotesCount} Note${heroNotesCount === 1 ? "" : "s"}</button>`
+        );
+      }
+
       heroHtml = `
         <section class="card hero-match" data-hero-match="${esc(nextMatch.id)}">
           <div class="hero-eyebrow">
             <span>Next Match</span>
             <span class="badge ${nextMatch.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(nextMatch.homeAway.toUpperCase())}</span>
-            <span class="badge badge-format">${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</span>
+            ${hasFormatOverride ? `<span class="badge badge-format">${fmt.singlesCount} Singles / ${fmt.doublesCount} Doubles</span>` : ""}
             ${nextMatch.status === "rained_out" ? `<span class="badge badge-needs-score">Rained Out</span>` : ""}
           </div>
           <div class="hero-grid">
@@ -1374,25 +1405,9 @@
               </div>
               ${weatherStripHtml}
               ${playingBannerHtml}
-              <div class="hero-stats">
-                <span class="hero-stat-pill">✅ ${availCount} Yes</span>
-                <span class="hero-stat-pill">🤔 ${maybeCount} Maybe</span>
-                <span class="hero-stat-pill">❌ ${outCount} No</span>
-                <span class="hero-stat-pill">🎾 Lineup: ${heroLineupVisible ? `${assignedCount}/${needed}${isCap && !M.isLineupPublished(nextMatch) ? " (Draft)" : ""}` : "In Draft"}</span>
-                ${assignedCount > 0 ? `<span class="hero-stat-pill">✓ Confirmed: ${confirmedCount}/${assignedCount}</span>` : ""}
-                ${
-                  isCap && heroConflicts && (heroConflicts.unavailable.length > 0 || heroConflicts.inactive.length > 0)
-                    ? `<button type="button" class="hero-stat-pill hero-stat-btn" style="background:#FEE2E2;color:#991B1B;border-color:#FCA5A5" data-open-match="${esc(nextMatch.id)}|lineup">⚠️ ${heroConflicts.unavailable.length + heroConflicts.inactive.length} Lineup Conflict</button>`
-                    : ""
-                }
-                ${
-                  isCap && heroNotesCount > 0
-                    ? `<button type="button" class="hero-stat-pill hero-stat-btn" data-open-match="${esc(nextMatch.id)}|availability">📝 ${heroNotesCount} Note${heroNotesCount === 1 ? "" : "s"}</button>`
-                    : ""
-                }
-              </div>
+              ${heroStatPills.length ? `<div class="hero-stats">${heroStatPills.join("")}</div>` : ""}
               <div class="btn-row" style="margin-top:12px">
-                <button type="button" class="btn btn-sm" data-open-match="${esc(nextMatch.id)}|lineup">View Lineup &amp; Scores →</button>
+                <button type="button" class="btn btn-sm" data-open-match="${esc(nextMatch.id)}|lineup">${nextIsTodayOrPast ? "View Lineup &amp; Scores →" : "View Lineup →"}</button>
                 <button type="button" class="btn btn-sm" data-cal-match="${esc(nextMatch.id)}">📅 + Calendar</button>
                 ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(nextMatch.id)}">✏️ Edit Match</button>` : ""}
               </div>
@@ -1646,7 +1661,7 @@
             let cardWeatherHtml = "";
             if (filter === "upcoming" && WX && m.date) {
               const daysOut = WX.getDaysUntilMatch(m.date);
-              if (daysOut !== null && daysOut >= 0 && daysOut <= 15) {
+              if (daysOut !== null && daysOut >= 0 && daysOut <= 7) {
                 const wx = requestMatchWeather(m);
                 if (wx && wx.status === "ok") {
                   const rainCls = wx.rainChance >= 40 ? "is-rain-risk" : "";
@@ -1725,7 +1740,11 @@
                 ${availRowHtml}
                 <div class="unified-match-actions">
                   <button type="button" class="btn btn-sm btn-primary" data-open-match="${esc(m.id)}|lineup">Lineup</button>
-                  <button type="button" class="btn btn-sm" data-open-match="${esc(m.id)}|scores">🏆 Score</button>
+                  ${
+                    filter === "past" || (m.date && m.date <= M.getLocalTodayIso()) || scoreEval.courtsRecorded > 0 || scoreEval.teamScore
+                      ? `<button type="button" class="btn btn-sm" data-open-match="${esc(m.id)}|scores">🏆 Score</button>`
+                      : ""
+                  }
                   ${filter === "upcoming" ? `<button type="button" class="btn btn-sm" data-cal-match="${esc(m.id)}" title="Add to phone calendar">📅 Calendar</button>` : ""}
                   ${isCap ? `<button type="button" class="btn btn-sm" data-edit-match="${esc(m.id)}">✏️ Edit</button>` : ""}
                 </div>
@@ -1737,11 +1756,13 @@
       }
     }
 
-    const nudgeLabel =
-      nonRespondersCount > 0
-        ? `💬 Text ${nonRespondersCount} Who Haven't Replied`
-        : "💬 Remind Team";
-    const hasNotice = Boolean(store.state.team && store.state.team.teamNotice && store.state.team.teamNotice.trim());
+    const hasRepliedAny = Boolean(
+      mePlayer &&
+      upcomingMatches.some((m) => {
+        const av = store.state.availability[`${m.id}_${mePlayer.id}`];
+        return av && av.status && av.status !== "pending";
+      })
+    );
 
     return `
       ${renderTeamNoticeBanner()}
@@ -1751,13 +1772,17 @@
         <div class="section-head">
           <div>
             <h2 class="section-title">${esc(season.name)} Schedule &amp; Availability</h2>
-            <p class="section-sub">
-              ${
-                availMode === "grid"
-                  ? "Tap any cell to cycle <strong>Yes → Maybe → No</strong> in 1 tap, or tap 📝 for a note. Blue dot = in lineup."
-                  : "Tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> — your choice saves automatically."
-              }
-            </p>
+            ${
+              !hasRepliedAny
+                ? `<p class="section-sub">
+                    ${
+                      availMode === "grid"
+                        ? "Tap any cell to cycle <strong>Yes → Maybe → No</strong> in 1 tap, or tap 📝 for a note. Blue dot = in lineup."
+                        : "Tap <strong>Yes</strong>, <strong>Maybe</strong>, or <strong>No</strong> — your choice saves automatically."
+                    }
+                  </p>`
+                : ""
+            }
           </div>
           <div class="btn-row">
             ${seasonSwitcherHtml}
@@ -1765,8 +1790,6 @@
               <button type="button" class="seg-btn ${availMode === "my" ? "active" : ""}" data-avail-mode="my">My Schedule</button>
               <button type="button" class="seg-btn ${availMode === "grid" ? "active" : ""}" data-avail-mode="grid">Team Grid</button>
             </div>
-            ${isCap ? `<button type="button" class="btn btn-sm" id="btnOpenTeamNotice">📌 ${hasNotice ? "Edit Notice" : "Post Notice"}</button>` : ""}
-            ${isCap ? `<button type="button" class="btn btn-sm btn-volt" id="btnSendAvailReminder">${nudgeLabel}</button>` : ""}
             ${isCap ? `<button type="button" class="btn btn-primary btn-sm" id="btnAddMatch">+ Add Match</button>` : ""}
           </div>
         </div>
@@ -5940,7 +5963,17 @@
     }
 
     const homeHelpBtn = document.getElementById("btnHomeScreenHelp");
-    if (homeHelpBtn) homeHelpBtn.addEventListener("click", () => openHomeScreenHelpDialog());
+    const homeHelpSep = document.getElementById("footerHomeScreenSep");
+    const isStandaloneApp = Boolean(
+      (global.matchMedia && global.matchMedia("(display-mode: standalone)").matches) ||
+      (global.navigator && global.navigator.standalone === true)
+    );
+    if (isStandaloneApp) {
+      if (homeHelpBtn) homeHelpBtn.hidden = true;
+      if (homeHelpSep) homeHelpSep.hidden = true;
+    } else if (homeHelpBtn) {
+      homeHelpBtn.addEventListener("click", () => openHomeScreenHelpDialog());
+    }
 
     const textSizeBtn = document.getElementById("btnTextSizeToggle");
     if (textSizeBtn) {
