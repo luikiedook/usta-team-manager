@@ -39,6 +39,13 @@
     scorecardDirty: false,
     savedPlayerPrefId: "",
     pendingStoreRender: false,
+    pendingRenderTimer: null,
+    directUserAction: false,
+    isTouchingMain: false,
+    scrollCooldownUntil: 0,
+    savedScrollByKey: {},
+    lastRenderContextKey: "",
+    pendingAnchorSelector: "",
     autoFillMode: "fair",
     manifestBlobUrl: "",
     manifestTeamKey: "",
@@ -126,7 +133,14 @@
 
   async function runSave(actionFn, errLabel) {
     try {
-      await actionFn();
+      ui.directUserAction = true;
+      let promise;
+      try {
+        promise = actionFn();
+      } finally {
+        ui.directUserAction = false;
+      }
+      await promise;
       return true;
     } catch (err) {
       console.error(errLabel || "Save error:", err);
@@ -134,6 +148,46 @@
       showToast(`${errLabel || "Could not save"} — check your connection (${msg.slice(0, 60)})`);
       return false;
     }
+  }
+
+  function instantScrollWindowTo(left, top) {
+    try {
+      if (typeof global.scrollTo === "function") {
+        global.scrollTo({ left, top, behavior: "instant" });
+      }
+    } catch (_) {
+      if (typeof global.scrollTo === "function") {
+        global.scrollTo(left, top);
+      }
+    }
+  }
+
+  function isUserActivelyScrollingMain() {
+    return Boolean(ui.isTouchingMain || Date.now() < ui.scrollCooldownUntil);
+  }
+
+  function schedulePendingStoreRender(delayMs) {
+    if (ui.pendingRenderTimer) clearTimeout(ui.pendingRenderTimer);
+    ui.pendingRenderTimer = setTimeout(() => {
+      ui.pendingRenderTimer = null;
+      if (!ui.pendingStoreRender || ui.isLoading) return;
+      if (isUserActivelyEditing() || isUserActivelyScrollingMain()) {
+        schedulePendingStoreRender(180);
+        return;
+      }
+      ui.pendingStoreRender = false;
+      renderMain();
+    }, typeof delayMs === "number" ? delayMs : 140);
+  }
+
+  function requestBackgroundMainRender() {
+    if (ui.isLoading) return;
+    if (isUserActivelyEditing() || isUserActivelyScrollingMain()) {
+      ui.pendingStoreRender = true;
+      schedulePendingStoreRender(180);
+      return;
+    }
+    renderMain();
   }
 
   function syncSessionFromStore() {
@@ -208,6 +262,9 @@
     ui.syncPasteText = "";
     ui.syncPreview = null;
     ui.dismissedDemoTour = false;
+    ui.savedScrollByKey = {};
+    ui.lastRenderContextKey = "";
+    ui.pendingAnchorSelector = "";
   }
 
   function getSuggestedSeason() {
@@ -342,14 +399,14 @@
       WX.fetchMatchWeather(match, store.state.team, store.state.players).then(() => {
         if (ui.isLoading) return;
         if (ui.activeTab === "schedule") {
-          renderMain();
+          requestBackgroundMainRender();
         } else if (ui.activeTab === "messaging" && ui.msgMatchId === match.id) {
           if (ui.msgAudience === "team" && ui.msgTemplateId === "reminder" && ui.msgIncludeWeather && !ui.msgUserEdited) {
             refreshMsgDraft();
           }
           const activeEl = document.activeElement;
           if (!activeEl || activeEl.id !== "msgComposerBody") {
-            renderMain();
+            requestBackgroundMainRender();
           }
         }
       });
@@ -677,7 +734,7 @@
     }
     ui.savedMatchIds[matchId] = setTimeout(() => {
       delete ui.savedMatchIds[matchId];
-      if (!ui.isLoading) renderMain();
+      if (!ui.isLoading) requestBackgroundMainRender();
     }, 3500);
   }
 
@@ -1296,7 +1353,7 @@
       }
 
       heroHtml = `
-        <section class="card hero-match">
+        <section class="card hero-match" data-hero-match="${esc(nextMatch.id)}">
           <div class="hero-eyebrow">
             <span>Next Match</span>
             <span class="badge ${nextMatch.homeAway === "Home" ? "badge-home" : "badge-away"}">${esc(nextMatch.homeAway.toUpperCase())}</span>
@@ -1489,7 +1546,7 @@
           .join("");
 
         bodyHtml = `
-          <div class="matrix-wrap">
+          <div class="matrix-wrap" data-scroll-key="avail-matrix">
             <table class="matrix-table">
               <thead>
                 <tr>
@@ -1616,7 +1673,7 @@
                 : "";
 
             return `
-              <article class="unified-match-card">
+              <article class="unified-match-card" data-match-card="${esc(m.id)}">
                 <div class="unified-match-header">
                   <div class="match-date-box tabular">
                     <div class="match-date-day">${esc(dateParts[0] || "TBD")}</div>
@@ -2492,7 +2549,7 @@
               <p class="section-sub">Individual W-L records calculated from saved court scorecards.</p>
             </div>
           </div>
-          <div class="matrix-wrap">
+          <div class="matrix-wrap" data-scroll-key="results-players">
             <table class="matrix-table">
               <thead>
                 <tr>
@@ -2519,7 +2576,7 @@
             <p class="section-sub">Combined W-L records for doubles pairings across ${esc(season.name)}.</p>
           </div>
         </div>
-        <div class="matrix-wrap">
+        <div class="matrix-wrap" data-scroll-key="results-chemistry">
           <table class="matrix-table">
             <thead>
               <tr>
@@ -2964,7 +3021,7 @@
                   : ""
               }
             </div>
-            <div class="matrix-wrap">
+            <div class="matrix-wrap" data-scroll-key="sync-schedule">
               <table class="matrix-table">
                 <thead><tr><th>Date</th><th>Warm-up (Match)</th><th>Site</th><th>Opponent</th><th>Facility</th><th>Opp Captain</th></tr></thead>
                 <tbody>${rows}</tbody>
@@ -3005,7 +3062,7 @@
                   : ""
               }
             </div>
-            <div class="matrix-wrap">
+            <div class="matrix-wrap" data-scroll-key="sync-roster">
               <table class="matrix-table">
                 <thead><tr><th>Player</th><th>City/State</th><th>Phone</th></tr></thead>
                 <tbody>${rows}</tbody>
@@ -3293,6 +3350,9 @@
           const chosen = body.querySelector('input[name="availStatus"]:checked');
           const status = chosen ? chosen.value : "available";
           const note = body.querySelector("#availNoteInput").value.trim();
+          ui.pendingAnchorSelector = getEffectiveAvailViewMode() === "grid"
+            ? '[data-scroll-key="avail-matrix"]'
+            : `[data-match-card="${matchId}"]`;
           const ok = await runSave(() => store.setAvailability(matchId, playerId, status, note), "Could not save availability");
           return ok ? { status, note } : null;
         };
@@ -3929,6 +3989,117 @@
   // ---- Main Render & Event Wiring ----
   function renderMain() {
     const main = document.getElementById("mainContent");
+    const seasonId = (store.state && store.state.team && store.state.team.activeSeasonId) || "";
+    const availModeKey = ui.activeTab === "schedule" && store.state ? getEffectiveAvailViewMode() : "";
+    const nextContextKey = [
+      ui.isLoading ? "loading" : (store.viewState || "ready"),
+      store.activeTeamId || "",
+      seasonId,
+      ui.activeTab,
+      ui.activeTab === "lineup" ? ui.matchSubTab : "",
+      ui.activeTab === "schedule" ? `${availModeKey}:${ui.scheduleFilter}` : ""
+    ].join("|");
+    const preserveScroll = Boolean(
+      !ui.isLoading &&
+      ui.lastRenderContextKey &&
+      ui.lastRenderContextKey === nextContextKey &&
+      main &&
+      main.children &&
+      main.children.length > 0
+    );
+    ui.lastRenderContextKey = nextContextKey;
+
+    const innerScrolls = new Map();
+    let prevWinX = 0;
+    let prevWinY = 0;
+    let anchorSelector = "";
+    let anchorPrevTop = 0;
+
+    if (preserveScroll) {
+      prevWinX = global.scrollX || global.pageXOffset || 0;
+      prevWinY = global.scrollY || global.pageYOffset || 0;
+      if (typeof main.querySelectorAll === "function") {
+        main.querySelectorAll("[data-scroll-key]").forEach((el) => {
+          const k = el.getAttribute("data-scroll-key");
+          if (!k) return;
+          const pos = { left: el.scrollLeft || 0, top: el.scrollTop || 0 };
+          innerScrolls.set(k, pos);
+          ui.savedScrollByKey[k] = pos;
+        });
+      }
+      if (typeof main.querySelector === "function") {
+        let anchorEl = null;
+        if (ui.pendingAnchorSelector) {
+          try {
+            anchorEl = main.querySelector(ui.pendingAnchorSelector);
+            if (anchorEl) anchorSelector = ui.pendingAnchorSelector;
+          } catch (_) {}
+        }
+        if (!anchorEl) {
+          const matrixEl = main.querySelector('[data-scroll-key="avail-matrix"]');
+          if (matrixEl) {
+            anchorEl = matrixEl;
+            anchorSelector = '[data-scroll-key="avail-matrix"]';
+          }
+        }
+        if (!anchorEl && typeof main.querySelectorAll === "function") {
+          const vh = global.innerHeight || 800;
+          const cards = main.querySelectorAll("[data-match-card]");
+          for (let i = 0; i < cards.length; i++) {
+            const c = cards[i];
+            if (typeof c.getBoundingClientRect !== "function") continue;
+            const r = c.getBoundingClientRect();
+            if (r.bottom > 64 && r.top < vh) {
+              const cid = c.getAttribute("data-match-card");
+              if (cid) {
+                anchorEl = c;
+                anchorSelector = `[data-match-card="${cid}"]`;
+                break;
+              }
+            }
+          }
+        }
+        if (anchorEl && typeof anchorEl.getBoundingClientRect === "function") {
+          anchorPrevTop = anchorEl.getBoundingClientRect().top;
+        } else {
+          anchorSelector = "";
+        }
+      }
+    }
+    ui.pendingAnchorSelector = "";
+
+    const restoreSavedScrolls = () => {
+      if (!preserveScroll) return;
+      if (typeof main.querySelectorAll === "function") {
+        main.querySelectorAll("[data-scroll-key]").forEach((el) => {
+          const k = el.getAttribute("data-scroll-key");
+          const saved = innerScrolls.get(k) || ui.savedScrollByKey[k];
+          if (!saved) return;
+          if (saved.left) el.scrollLeft = saved.left;
+          if (saved.top) el.scrollTop = saved.top;
+        });
+      }
+      const curWinX = global.scrollX || global.pageXOffset || 0;
+      const curWinY = global.scrollY || global.pageYOffset || 0;
+      if (curWinX !== prevWinX || curWinY !== prevWinY) {
+        instantScrollWindowTo(prevWinX, prevWinY);
+      }
+      if (anchorSelector && typeof main.querySelector === "function") {
+        let nextAnchor = null;
+        try {
+          nextAnchor = main.querySelector(anchorSelector);
+        } catch (_) {}
+        if (nextAnchor && typeof nextAnchor.getBoundingClientRect === "function") {
+          const nextTop = nextAnchor.getBoundingClientRect().top;
+          const deltaY = nextTop - anchorPrevTop;
+          if (Math.abs(deltaY) > 1) {
+            const baseWinY = global.scrollY || global.pageYOffset || 0;
+            instantScrollWindowTo(prevWinX, Math.max(0, Math.round(baseWinY + deltaY)));
+          }
+        }
+      }
+    };
+
     if (ui.isLoading) {
       main.innerHTML = renderLoadingView();
       return;
@@ -3936,21 +4107,25 @@
     if (store.viewState === "landing") {
       main.innerHTML = renderLandingView();
       bindMainEvents(main);
+      restoreSavedScrolls();
       return;
     }
     if (store.viewState === "connection_error") {
       main.innerHTML = renderConnectionErrorView();
       bindMainEvents(main);
+      restoreSavedScrolls();
       return;
     }
     if (store.viewState === "not_found" || !store.state) {
       main.innerHTML = renderNotFoundView();
       bindMainEvents(main);
+      restoreSavedScrolls();
       return;
     }
     if (shouldShowWelcomeScreen()) {
       main.innerHTML = renderWelcomeView();
       bindMainEvents(main);
+      restoreSavedScrolls();
       return;
     }
     let viewHtml = "";
@@ -3962,6 +4137,7 @@
     else if (ui.activeTab === "sync") viewHtml = renderSyncView();
     main.innerHTML = renderDemoTourBanner() + renderNewTeamChecklist() + viewHtml;
     bindMainEvents(main);
+    restoreSavedScrolls();
   }
 
   function bindMainEvents(root) {
@@ -4351,6 +4527,7 @@
         const cur = store.state.availability[`${matchId}_${playerId}`] || {};
         const nextConfirmed = !Boolean(cur.confirmed);
         const nextStatus = nextConfirmed ? "available" : (cur.status || "available");
+        ui.pendingAnchorSelector = "[data-hero-match]";
         const ok = await runSave(
           () => store.setAvailability(matchId, playerId, nextStatus, cur.note, { confirmed: nextConfirmed }),
           "Could not save confirmation"
@@ -4367,6 +4544,7 @@
         const status = btn.getAttribute("data-hero-avail");
         const matchId = btn.getAttribute("data-match-id");
         if (!ui.session.currentPlayerId) return;
+        ui.pendingAnchorSelector = "[data-hero-match]";
         const ok = await runSave(
           () => store.setAvailability(matchId, ui.session.currentPlayerId, status),
           "Could not save availability"
@@ -4384,6 +4562,7 @@
       btn.addEventListener("click", async () => {
         const [matchId, status] = btn.getAttribute("data-my-avail").split("|");
         if (!ui.session.currentPlayerId) return;
+        ui.pendingAnchorSelector = `[data-match-card="${matchId}"]`;
         const ok = await runSave(
           () => store.setAvailability(matchId, ui.session.currentPlayerId, status),
           "Could not save availability"
@@ -4402,6 +4581,7 @@
           ui.session.currentPlayerId = playerId;
           await store.saveSession(ui.session);
         }
+        ui.pendingAnchorSelector = ".match-avail-grid";
         const ok = await runSave(
           () => store.setAvailability(matchId, playerId, status),
           "Could not save availability"
@@ -4425,6 +4605,7 @@
         }
         const cur = store.state.availability[`${matchId}_${playerId}`];
         const nextStatus = nextAvailabilityStatus(cur ? cur.status : "pending");
+        ui.pendingAnchorSelector = '[data-scroll-key="avail-matrix"]';
         const ok = await runSave(
           () => store.setAvailability(matchId, playerId, nextStatus),
           "Could not save availability"
@@ -5521,12 +5702,53 @@
     if (mainEl && typeof mainEl.addEventListener === "function") {
       mainEl.addEventListener("focusout", () => {
         setTimeout(() => {
-          if (ui.pendingStoreRender && !ui.isLoading && !isUserActivelyEditing()) {
+          if (ui.pendingStoreRender && !ui.isLoading && !isUserActivelyEditing() && !isUserActivelyScrollingMain()) {
             ui.pendingStoreRender = false;
             renderMain();
           }
         }, 80);
       });
+
+      mainEl.addEventListener(
+        "touchstart",
+        () => {
+          ui.isTouchingMain = true;
+        },
+        { passive: true }
+      );
+      const handleTouchFinish = () => {
+        ui.isTouchingMain = false;
+        if (ui.pendingStoreRender) schedulePendingStoreRender(120);
+      };
+      mainEl.addEventListener("touchend", handleTouchFinish, { passive: true });
+      mainEl.addEventListener("touchcancel", handleTouchFinish, { passive: true });
+
+      mainEl.addEventListener(
+        "scroll",
+        (e) => {
+          const t = e && e.target;
+          if (t && t !== document && t !== global && typeof t.getAttribute === "function") {
+            const sk = t.getAttribute("data-scroll-key");
+            if (sk) {
+              ui.savedScrollByKey[sk] = { left: t.scrollLeft || 0, top: t.scrollTop || 0 };
+            }
+            ui.scrollCooldownUntil = Date.now() + 260;
+            if (ui.pendingStoreRender) schedulePendingStoreRender(280);
+          }
+        },
+        { capture: true, passive: true }
+      );
+    }
+
+    if (typeof global.addEventListener === "function") {
+      global.addEventListener(
+        "scroll",
+        () => {
+          ui.scrollCooldownUntil = Date.now() + 200;
+          if (ui.pendingStoreRender) schedulePendingStoreRender(220);
+        },
+        { passive: true }
+      );
     }
 
     document.getElementById("dialogCloseBtn").addEventListener("click", closeDialog);
@@ -5565,14 +5787,18 @@
              <button type="button" class="btn btn-danger" id="btnConfirmLockCaptain">Yes, Lock Captain Mode</button>
            </div>`,
           (body) => {
-            body.querySelector("[data-close-dlg]").addEventListener("click", closeDialog);
-            body.querySelector("#btnConfirmLockCaptain").addEventListener("click", () => {
-              ui.session.isCaptainUnlocked = false;
-              store.saveSession(ui.session);
-              closeDialog();
-              showToast("Captain Mode locked");
-              renderAll();
-            });
+            const closeBtn = body.querySelector("[data-close-dlg]");
+            if (closeBtn) closeBtn.addEventListener("click", closeDialog);
+            const confirmBtn = body.querySelector("#btnConfirmLockCaptain");
+            if (confirmBtn) {
+              confirmBtn.addEventListener("click", () => {
+                ui.session.isCaptainUnlocked = false;
+                store.saveSession(ui.session);
+                closeDialog();
+                showToast("Captain Mode locked");
+                renderAll();
+              });
+            }
           }
         );
       } else {
@@ -5627,8 +5853,9 @@
     store.subscribe(() => {
       if (ui.isLoading) return;
       renderHeader();
-      if (isUserActivelyEditing()) {
+      if (!ui.directUserAction && (isUserActivelyEditing() || isUserActivelyScrollingMain())) {
         ui.pendingStoreRender = true;
+        schedulePendingStoreRender(180);
         return;
       }
       ui.pendingStoreRender = false;

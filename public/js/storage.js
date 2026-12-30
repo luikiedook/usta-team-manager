@@ -1603,14 +1603,41 @@
         this.notify();
       });
 
+      let availInitialLoaded = false;
       attach("availability", (snap) => {
         const next = {};
         snap.forEach((d) => {
           next[d.id] = { ...d.data() };
         });
+        const prev = this.state.availability || {};
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        let changed = !availInitialLoaded || prevKeys.length !== nextKeys.length;
+        if (!changed) {
+          for (let i = 0; i < nextKeys.length; i++) {
+            const k = nextKeys[i];
+            const a = prev[k];
+            const b = next[k];
+            if (
+              !a ||
+              !b ||
+              (a.status || "pending") !== (b.status || "pending") ||
+              String(a.note || "") !== String(b.note || "") ||
+              Boolean(a.confirmed) !== Boolean(b.confirmed) ||
+              String(a.matchId || "") !== String(b.matchId || "") ||
+              String(a.playerId || "") !== String(b.playerId || "")
+            ) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        availInitialLoaded = true;
         this.state.availability = next;
         this.persistLocal();
-        this.notify();
+        if (changed) {
+          this.notify();
+        }
       });
 
       this._fbAttachCaptainContactListeners();

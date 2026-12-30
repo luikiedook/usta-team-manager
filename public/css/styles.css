@@ -612,6 +612,7 @@ button {
   max-width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
+  overflow-anchor: none;
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
 }
@@ -2559,6 +2560,7 @@ button {
 
 /* Unanswered Matches Nudge Banner */
 .unanswered-banner {
+  overflow-anchor: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
