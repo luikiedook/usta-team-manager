@@ -4081,7 +4081,7 @@
   function openLineupSlotPicker(match, slotKey, idx) {
     const season = getActiveSeason();
     const matches = getSeasonMatches();
-    const players = getActivePlayers();
+    const players = (store.state.players || []).filter((p) => p.active !== false);
     const fmt = M.getMatchFormat(match, season);
     const slots = M.getCourtSlots(fmt.singlesCount, fmt.doublesCount);
     const slotObj = slots.find((s) => s.key === slotKey);
@@ -4104,7 +4104,7 @@
     const grouped = { available: [], maybe: [], pending: [], unavailable: [] };
     players.forEach((p) => {
       const av = store.state.availability[`${match.id}_${p.id}`];
-      const st = av ? av.status : "pending";
+      const st = (av && grouped[av.status]) ? av.status : "pending";
       grouped[st].push({ player: p, status: st, note: av && av.note ? av.note.trim() : "" });
     });
 
