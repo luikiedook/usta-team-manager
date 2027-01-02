@@ -2367,8 +2367,10 @@
                 const noteSnippet = note
                   ? ` — "${note.length > 28 ? note.slice(0, 27) + "…" : note}"`
                   : "";
-                const suffix = usedElsewhere ? " [Assigned]" : "";
-                return `<option value="${esc(player.id)}" ${player.id === currentPlayerId ? "selected" : ""} ${usedElsewhere ? "disabled" : ""}>${esc(player.name)} (${formatRecordText(recordsById[player.id])}${pref}, ${stObj.assigned} played${playoffCue})${esc(noteSnippet)}${suffix}</option>`;
+                const otherCourt = usedElsewhere ? getPlayerCourtInMatch(match, player.id) : null;
+                const otherLabel = otherCourt && otherCourt.key ? otherCourt.key : "Assigned";
+                const suffix = usedElsewhere ? ` [${otherLabel}]` : "";
+                return `<option value="${esc(player.id)}" ${player.id === currentPlayerId ? "selected" : ""}>${esc(player.name)} (${formatRecordText(recordsById[player.id])}${pref}, ${stObj.assigned} played${playoffCue})${esc(noteSnippet)}${suffix}</option>`;
               })
               .join("");
             return `<optgroup label="${groupLabels[grp]}">${opts}</optgroup>`;
@@ -5043,13 +5045,26 @@
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
         const keepPublished = M.isLineupPublished(match);
-        const nextLineup = JSON.parse(JSON.stringify(match.lineup || {}));
-        if (!Array.isArray(nextLineup[slotKey])) nextLineup[slotKey] = [];
-        nextLineup[slotKey][idx] = sel.value;
-        await runSave(
-          () => store.upsertMatch({ ...match, lineup: nextLineup, lineupPublished: keepPublished }),
+        const res = M.applyLineupSlotChange(match.lineup, slotKey, idx, sel.value);
+        const ok = await runSave(
+          () => store.upsertMatch({ ...match, lineup: res.lineup, lineupPublished: keepPublished }),
           "Could not update lineup"
         );
+        if (ok && res.movedFromSlotKey) {
+          const movedPlayer = store.state.players.find((p) => p.id === sel.value);
+          const movedName = movedPlayer ? movedPlayer.name.split(" ")[0] : "Player";
+          if (res.swappedWithPlayerId) {
+            const swappedPlayer = store.state.players.find((p) => p.id === res.swappedWithPlayerId);
+            const swappedName = swappedPlayer ? swappedPlayer.name.split(" ")[0] : "Player";
+            if (res.movedFromSlotKey === slotKey) {
+              showToast(`Swapped ${movedName} and ${swappedName} on ${slotKey}`);
+            } else {
+              showToast(`Swapped ${movedName} (${res.movedFromSlotKey}) with ${swappedName} (${slotKey})`);
+            }
+          } else {
+            showToast(`Moved ${movedName} from ${res.movedFromSlotKey} to ${slotKey}`);
+          }
+        }
       });
     });
 

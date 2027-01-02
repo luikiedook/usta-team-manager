@@ -1378,6 +1378,51 @@
     };
   }
 
+  /**
+   * Assigns newPlayerId (or "" to clear) into lineup[slotKey][idx].
+   * If newPlayerId is already assigned in another slot, swaps the previous
+   * occupant of (slotKey, idx) into that other slot (or clears it if empty).
+   * Returns { lineup, movedFromSlotKey, swappedWithPlayerId }.
+   */
+  function applyLineupSlotChange(lineup, slotKey, idx, newPlayerId) {
+    const nextLineup = JSON.parse(JSON.stringify(lineup || {}));
+    if (!Array.isArray(nextLineup[slotKey])) nextLineup[slotKey] = [];
+    while (nextLineup[slotKey].length <= idx) nextLineup[slotKey].push("");
+
+    const prevPlayerId = nextLineup[slotKey][idx] || "";
+    const targetPlayerId = newPlayerId || "";
+    let movedFromSlotKey = null;
+    let swappedWithPlayerId = "";
+
+    if (targetPlayerId && targetPlayerId !== prevPlayerId) {
+      let swapped = false;
+      Object.keys(nextLineup).forEach((k) => {
+        const arr = nextLineup[k];
+        if (!Array.isArray(arr) || arr[0] === DEFAULT_LINE_MARKER) return;
+        for (let i = 0; i < arr.length; i++) {
+          if (k === slotKey && i === idx) continue;
+          if (arr[i] === targetPlayerId) {
+            if (!swapped) {
+              arr[i] = prevPlayerId;
+              movedFromSlotKey = k;
+              swappedWithPlayerId = prevPlayerId;
+              swapped = true;
+            } else {
+              arr[i] = "";
+            }
+          }
+        }
+      });
+    }
+
+    nextLineup[slotKey][idx] = targetPlayerId;
+    return {
+      lineup: nextLineup,
+      movedFromSlotKey,
+      swappedWithPlayerId
+    };
+  }
+
   global.CourtSideModels = {
     DEFAULT_USTA_URL,
     SEASON_PRESETS,
@@ -1409,6 +1454,7 @@
     getLineupAvailabilityConflicts,
     isCourtDefaulted,
     getAssignedPlayerIds,
+    applyLineupSlotChange,
     getPlayerSeasonStats,
     evaluateCourtScore,
     evaluateMatchScore,
