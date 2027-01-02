@@ -158,20 +158,31 @@
         const matchLine = nextMatch
           ? `- ${M.formatMatchDate(nextMatch.date)} ${M.formatWarmupTime12h(nextMatch.time)} warm-up (${M.formatTime12h(nextMatch.time)} match) vs ${nextMatch.opponent} (${nextMatch.homeAway})`
           : "- Upcoming match on the schedule";
+        let rosterNeedLine = "";
         const defaultExcludedIds = [];
         if (nextMatch) {
+          let yesCount = 0;
           recipients.forEach((p) => {
-            if (p.isCaptain) return;
             const av = availability ? availability[`${nextMatch.id}_${p.id}`] : null;
+            if (av && av.status === "available") yesCount += 1;
+            if (p.isCaptain) return;
             const hasResponded = Boolean(av && av.status && av.status !== "pending");
             if (hasResponded) defaultExcludedIds.push(p.id);
           });
+          const fmt = M.getEffectiveFormat
+            ? M.getEffectiveFormat(nextMatch, season)
+            : { singlesCount: (season && season.singlesCount) || 2, doublesCount: (season && season.doublesCount) || 3 };
+          const needed = M.getTotalSpots(fmt.singlesCount, fmt.doublesCount);
+          const stillNeeded = Math.max(0, needed - yesCount);
+          rosterNeedLine = stillNeeded > 0
+            ? `\n\nWe still need ${stillNeeded} more ${stillNeeded === 1 ? "player" : "players"} for a full roster (${yesCount}/${needed} available).`
+            : `\n\nWe have ${yesCount}/${needed} available for a full roster.`;
         }
         return {
           title: "Availability Check-In",
           recipients,
           defaultExcludedIds,
-          body: `Please update your availability for our next match:\n\n${matchLine}\n\n${shareUrl}`
+          body: `Please update your availability for our next match:\n\n${matchLine}${rosterNeedLine}\n\n${shareUrl}`
         };
       }
 
