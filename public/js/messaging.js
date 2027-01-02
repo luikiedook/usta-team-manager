@@ -152,18 +152,17 @@
 
     if (audience === "team") {
       const recipients = players.filter((p) => p.active !== false);
-      const nextList = (upcomingMatches || []).slice(0, 3);
+      const nextMatch = match || (upcomingMatches && upcomingMatches[0]) || null;
 
       if (templateId === "availability") {
-        const matchLines = nextList.length
-          ? nextList.map((m) => `- ${M.formatMatchDate(m.date)} ${M.formatWarmupTime12h(m.time)} warm-up (${M.formatTime12h(m.time)} match) vs ${m.opponent} (${m.homeAway})`).join("\n")
-          : "- Upcoming matches on the schedule";
-        const targetMatch = match || nextList[0] || null;
+        const matchLine = nextMatch
+          ? `- ${M.formatMatchDate(nextMatch.date)} ${M.formatWarmupTime12h(nextMatch.time)} warm-up (${M.formatTime12h(nextMatch.time)} match) vs ${nextMatch.opponent} (${nextMatch.homeAway})`
+          : "- Upcoming match on the schedule";
         const defaultExcludedIds = [];
-        if (targetMatch) {
+        if (nextMatch) {
           recipients.forEach((p) => {
             if (p.isCaptain) return;
-            const av = availability ? availability[`${targetMatch.id}_${p.id}`] : null;
+            const av = availability ? availability[`${nextMatch.id}_${p.id}`] : null;
             const hasResponded = Boolean(av && av.status && av.status !== "pending");
             if (hasResponded) defaultExcludedIds.push(p.id);
           });
@@ -172,7 +171,7 @@
           title: "Availability Check-In",
           recipients,
           defaultExcludedIds,
-          body: `Please update your availability for upcoming matches:\n\n${matchLines}\n\n${shareUrl}`
+          body: `Please update your availability for our next match:\n\n${matchLine}\n\n${shareUrl}`
         };
       }
 
