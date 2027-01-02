@@ -2347,44 +2347,23 @@
         const conflictCls = conflict
           ? (conflict.type === "maybe" ? "has-conflict-maybe" : "has-conflict-unavail")
           : "";
-        const inactiveAssignedOption =
-          currentPlayerId && byId[currentPlayerId] && byId[currentPlayerId].active === false
-            ? `<option value="${esc(currentPlayerId)}" selected>${esc(byId[currentPlayerId].name)} [Inactive — Replace]</option>`
-            : "";
-        const optionsHtml = groupOrder
-          .map((grp) => {
-            const items = groupedPlayers[grp];
-            if (!items.length) return "";
-            const opts = items
-              .map(({ player, note }) => {
-                const usedElsewhere = assignedSet.has(player.id) && player.id !== currentPlayerId;
-                const stObj = playerStatsMap.get(player.id) || { assigned: 0, playoffMatches: 0, playoffEligible: false };
-                const pref = player.preferredCourt !== "Both" ? ` • ${player.preferredCourt[0]}` : "";
-                const playoffCue =
-                  hasFinishedSeasonMatches && !stObj.playoffEligible
-                    ? `, ${stObj.playoffMatches}/2 playoffs`
-                    : "";
-                const noteSnippet = note
-                  ? ` — "${note.length > 28 ? note.slice(0, 27) + "…" : note}"`
-                  : "";
-                const otherCourt = usedElsewhere ? getPlayerCourtInMatch(match, player.id) : null;
-                const otherLabel = otherCourt && otherCourt.key ? otherCourt.key : "Assigned";
-                const suffix = usedElsewhere ? ` [${otherLabel}]` : "";
-                return `<option value="${esc(player.id)}" ${player.id === currentPlayerId ? "selected" : ""}>${esc(player.name)} (${formatRecordText(recordsById[player.id])}${pref}, ${stObj.assigned} played${playoffCue})${esc(noteSnippet)}${suffix}</option>`;
-              })
-              .join("");
-            return `<optgroup label="${groupLabels[grp]}">${opts}</optgroup>`;
-          })
-          .join("");
+        const curPlayer = currentPlayerId ? byId[currentPlayerId] : null;
+        let innerLabelHtml = `<span class="slot-picker-placeholder">— Select Player ${idx + 1} —</span>`;
+        if (curPlayer) {
+          const pref = curPlayer.preferredCourt && curPlayer.preferredCourt !== "Both" ? ` • ${curPlayer.preferredCourt[0]}` : "";
+          const metaTxt = curPlayer.active === false
+            ? "[Inactive — Replace]"
+            : `(${formatRecordText(recordsById[curPlayer.id])}${pref})`;
+          innerLabelHtml = `<span class="slot-picker-name">${esc(curPlayer.name)}</span><span class="slot-picker-meta">${esc(metaTxt)}</span>`;
+        }
 
         return `
-          <select class="slot-select ${currentPlayerId ? "filled" : ""} ${conflictCls}"
+          <button type="button" class="slot-select slot-picker-btn ${currentPlayerId ? "filled" : ""} ${conflictCls}"
             aria-label="${esc(slotKey)} Player ${idx + 1}"
             data-lineup-slot="${esc(slotKey)}|${idx}">
-            <option value="">— Select Player ${idx + 1} —</option>
-            ${inactiveAssignedOption}
-            ${optionsHtml}
-          </select>`;
+            <span class="slot-picker-main">${innerLabelHtml}</span>
+            <span class="slot-picker-caret" aria-hidden="true">▾</span>
+          </button>`;
       };
 
       const defaultedCount = slots.filter((slot) => M.isCourtDefaulted(match, slot.key)).length;
@@ -4099,6 +4078,151 @@
     );
   }
 
+  function openLineupSlotPicker(match, slotKey, idx) {
+    const season = getActiveSeason();
+    const matches = getSeasonMatches();
+    const players = getActivePlayers();
+    const fmt = M.getMatchFormat(match, season);
+    const slots = M.getCourtSlots(fmt.singlesCount, fmt.doublesCount);
+    const slotObj = slots.find((s) => s.key === slotKey);
+    const slotTitle = slotObj
+      ? (slotObj.size > 1 ? `${slotObj.label} — Player ${idx + 1}` : slotObj.label)
+      : `${slotKey} — Player ${idx + 1}`;
+
+    const assignedArr = (match.lineup && Array.isArray(match.lineup[slotKey])) ? match.lineup[slotKey] : [];
+    const currentPlayerId = assignedArr[idx] || "";
+    const assignedSet = M.getAssignedPlayerIds(match);
+    const recordsById = getSeasonRecordsById(matches, season);
+    const playerStatsMap = new Map();
+    players.forEach((p) => {
+      playerStatsMap.set(p.id, M.getPlayerSeasonStats(p.id, matches, store.state.availability, season));
+    });
+    const hasFinishedSeasonMatches = matches.some(
+      (m) => m.status === "completed" || M.evaluateMatchScore(m, season).courtsRecorded > 0
+    );
+
+    const grouped = { available: [], maybe: [], pending: [], unavailable: [] };
+    players.forEach((p) => {
+      const av = store.state.availability[`${match.id}_${p.id}`];
+      const st = av ? av.status : "pending";
+      grouped[st].push({ player: p, status: st, note: av && av.note ? av.note.trim() : "" });
+    });
+
+    const groupOrder = ["available", "maybe", "pending", "unavailable"];
+    const groupLabels = {
+      available: "✅ Available",
+      maybe: "🤔 Maybe",
+      pending: "— No Response",
+      unavailable: "❌ Unavailable"
+    };
+
+    const groupsHtml = groupOrder
+      .map((grp) => {
+        const items = grouped[grp];
+        if (!items.length) return "";
+        // Show open players first, then already-assigned players (alphabetical within each)
+        items.sort((a, b) => {
+          const aAssigned = assignedSet.has(a.player.id) && a.player.id !== currentPlayerId ? 1 : 0;
+          const bAssigned = assignedSet.has(b.player.id) && b.player.id !== currentPlayerId ? 1 : 0;
+          if (aAssigned !== bAssigned) return aAssigned - bAssigned;
+          return a.player.name.localeCompare(b.player.name);
+        });
+
+        const rowsHtml = items
+          .map(({ player, note }) => {
+            const isCurrent = player.id === currentPlayerId;
+            const usedElsewhere = assignedSet.has(player.id) && !isCurrent;
+            const otherCourt = usedElsewhere ? getPlayerCourtInMatch(match, player.id) : null;
+            const otherLabel = otherCourt && otherCourt.key ? otherCourt.key : "Assigned";
+            const stObj = playerStatsMap.get(player.id) || { assigned: 0, playoffMatches: 0, playoffEligible: false };
+            const pref = player.preferredCourt && player.preferredCourt !== "Both" ? ` • ${player.preferredCourt}` : "";
+            const playoffCue =
+              hasFinishedSeasonMatches && !stObj.playoffEligible
+                ? ` • ${stObj.playoffMatches}/2 playoffs`
+                : "";
+            const subLine = `${formatRecordText(recordsById[player.id])}${pref} • ${stObj.assigned} played${playoffCue}`;
+
+            let rowCls = `is-open-${grp}`;
+            let badgeHtml = "";
+            if (isCurrent) {
+              rowCls = "is-current";
+              badgeHtml = `<span class="lineup-pick-badge is-current">✓ Here</span>`;
+            } else if (usedElsewhere) {
+              rowCls = "is-assigned";
+              badgeHtml = `<span class="lineup-pick-badge is-assigned">${currentPlayerId ? `⇄ ${esc(otherLabel)}` : `On ${esc(otherLabel)}`}</span>`;
+            } else if (grp === "available") {
+              badgeHtml = `<span class="lineup-pick-badge is-open">Open</span>`;
+            } else if (grp === "maybe") {
+              badgeHtml = `<span class="lineup-pick-badge is-maybe">Maybe</span>`;
+            } else if (grp === "unavailable") {
+              badgeHtml = `<span class="lineup-pick-badge is-unavail">No</span>`;
+            }
+
+            return `
+              <button type="button" class="lineup-pick-row ${rowCls}" data-pick-player="${esc(player.id)}">
+                <div class="lineup-pick-info">
+                  <div class="lineup-pick-name">${esc(player.name)}</div>
+                  <div class="lineup-pick-sub">${esc(subLine)}</div>
+                  ${note ? `<div class="lineup-pick-note">"${esc(note)}"</div>` : ""}
+                </div>
+                ${badgeHtml}
+              </button>`;
+          })
+          .join("");
+
+        return `
+          <div class="lineup-picker-group">
+            <div class="lineup-picker-group-label">${groupLabels[grp]} (${items.length})</div>
+            <div class="lineup-picker-list">${rowsHtml}</div>
+          </div>`;
+      })
+      .join("");
+
+    const bodyHtml = `
+      <div class="lineup-picker-legend">
+        <div class="lineup-picker-legend-items">
+          <span><span class="lineup-legend-dot is-open"></span>Open</span>
+          <span><span class="lineup-legend-dot is-assigned"></span>Assigned (${currentPlayerId ? "tap to swap" : "tap to move"})</span>
+        </div>
+        ${currentPlayerId ? `<button type="button" class="btn btn-sm btn-danger" data-pick-player="">Clear Slot</button>` : ""}
+      </div>
+      ${groupsHtml || `<p class="section-sub">No active players on the roster.</p>`}
+    `;
+
+    openDialog(slotTitle, bodyHtml, (body) => {
+      body.querySelectorAll("[data-pick-player]").forEach((btn) => {
+        btn.addEventListener("click", async () => {
+          const pickedId = btn.getAttribute("data-pick-player") || "";
+          closeDialog();
+          if (pickedId === currentPlayerId) return;
+          const latestMatch = store.state.matches.find((m) => m.id === match.id);
+          if (!latestMatch) return;
+          const keepPublished = M.isLineupPublished(latestMatch);
+          const res = M.applyLineupSlotChange(latestMatch.lineup, slotKey, idx, pickedId);
+          const ok = await runSave(
+            () => store.upsertMatch({ ...latestMatch, lineup: res.lineup, lineupPublished: keepPublished }),
+            "Could not update lineup"
+          );
+          if (ok && res.movedFromSlotKey) {
+            const movedPlayer = store.state.players.find((p) => p.id === pickedId);
+            const movedName = movedPlayer ? movedPlayer.name.split(" ")[0] : "Player";
+            if (res.swappedWithPlayerId) {
+              const swappedPlayer = store.state.players.find((p) => p.id === res.swappedWithPlayerId);
+              const swappedName = swappedPlayer ? swappedPlayer.name.split(" ")[0] : "Player";
+              if (res.movedFromSlotKey === slotKey) {
+                showToast(`Swapped ${movedName} and ${swappedName} on ${slotKey}`);
+              } else {
+                showToast(`Swapped ${movedName} (${res.movedFromSlotKey}) with ${swappedName} (${slotKey})`);
+              }
+            } else {
+              showToast(`Moved ${movedName} from ${res.movedFromSlotKey} to ${slotKey}`);
+            }
+          }
+        });
+      });
+    });
+  }
+
   function openFormatOverrideModal(match) {
     const season = getActiveSeason();
     const cur = M.getMatchFormat(match, season);
@@ -5038,33 +5162,13 @@
       });
     }
 
-    root.querySelectorAll("[data-lineup-slot]").forEach((sel) => {
-      sel.addEventListener("change", async () => {
-        const [slotKey, idxStr] = sel.getAttribute("data-lineup-slot").split("|");
+    root.querySelectorAll("[data-lineup-slot]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const [slotKey, idxStr] = btn.getAttribute("data-lineup-slot").split("|");
         const idx = parseInt(idxStr, 10);
         const match = store.state.matches.find((m) => m.id === ui.selectedMatchId);
         if (!match) return;
-        const keepPublished = M.isLineupPublished(match);
-        const res = M.applyLineupSlotChange(match.lineup, slotKey, idx, sel.value);
-        const ok = await runSave(
-          () => store.upsertMatch({ ...match, lineup: res.lineup, lineupPublished: keepPublished }),
-          "Could not update lineup"
-        );
-        if (ok && res.movedFromSlotKey) {
-          const movedPlayer = store.state.players.find((p) => p.id === sel.value);
-          const movedName = movedPlayer ? movedPlayer.name.split(" ")[0] : "Player";
-          if (res.swappedWithPlayerId) {
-            const swappedPlayer = store.state.players.find((p) => p.id === res.swappedWithPlayerId);
-            const swappedName = swappedPlayer ? swappedPlayer.name.split(" ")[0] : "Player";
-            if (res.movedFromSlotKey === slotKey) {
-              showToast(`Swapped ${movedName} and ${swappedName} on ${slotKey}`);
-            } else {
-              showToast(`Swapped ${movedName} (${res.movedFromSlotKey}) with ${swappedName} (${slotKey})`);
-            }
-          } else {
-            showToast(`Moved ${movedName} from ${res.movedFromSlotKey} to ${slotKey}`);
-          }
-        }
+        openLineupSlotPicker(match, slotKey, idx);
       });
     });
 

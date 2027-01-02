@@ -3072,3 +3072,240 @@ button {
     width: 100%;
   }
 }
+
+/* Lineup Slot Picker Button & Color-Coded Picker Modal */
+.slot-picker-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+}
+
+.slot-picker-btn:hover {
+  border-color: var(--court-blue);
+}
+
+.slot-picker-btn:focus-visible {
+  outline: 2px solid var(--court-blue);
+  outline-offset: 2px;
+}
+
+.slot-picker-main {
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.slot-picker-name {
+  font-weight: 700;
+  color: var(--ink-900);
+}
+
+.slot-picker-meta {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-500);
+}
+
+.slot-picker-placeholder {
+  color: var(--ink-500);
+  font-weight: 600;
+}
+
+.slot-picker-caret {
+  color: var(--ink-400);
+  font-size: 0.85rem;
+  flex-shrink: 0;
+}
+
+.lineup-picker-legend {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-700);
+}
+
+.lineup-picker-legend-items {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lineup-legend-dot {
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  border-radius: 999px;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+
+.lineup-legend-dot.is-open {
+  background: #16A34A;
+}
+
+.lineup-legend-dot.is-assigned {
+  background: #2563EB;
+}
+
+.lineup-picker-group {
+  margin-bottom: 14px;
+}
+
+.lineup-picker-group:last-child {
+  margin-bottom: 0;
+}
+
+.lineup-picker-group-label {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-500);
+  margin: 0 0 6px 2px;
+}
+
+.lineup-picker-list {
+  display: grid;
+  gap: 7px;
+}
+
+.lineup-pick-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  border-left-width: 4px;
+  background: #FFFFFF;
+  text-align: left;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.08s ease, box-shadow 0.14s ease, border-color 0.14s ease;
+}
+
+.lineup-pick-row:hover {
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.lineup-pick-row:active {
+  transform: scale(0.99);
+}
+
+.lineup-pick-row.is-open-available {
+  border-left-color: #16A34A;
+}
+
+.lineup-pick-row.is-open-maybe {
+  border-left-color: #D97706;
+  background: #FFFDF7;
+}
+
+.lineup-pick-row.is-open-pending {
+  border-left-color: #94A3B8;
+}
+
+.lineup-pick-row.is-open-unavailable {
+  border-left-color: #DC2626;
+  background: #FFF8F8;
+}
+
+.lineup-pick-row.is-assigned {
+  background: #EFF6FF;
+  border-color: #93C5FD;
+  border-left-color: #2563EB;
+}
+
+.lineup-pick-row.is-current {
+  background: #F0FDF4;
+  border-color: #86EFAC;
+  border-left-color: #16A34A;
+}
+
+.lineup-pick-info {
+  min-width: 0;
+  flex: 1;
+}
+
+.lineup-pick-name {
+  font-size: 0.94rem;
+  font-weight: 800;
+  color: var(--ink-900);
+  line-height: 1.25;
+}
+
+.lineup-pick-row.is-assigned .lineup-pick-name {
+  color: #1E3A8A;
+}
+
+.lineup-pick-sub {
+  font-size: 0.77rem;
+  font-weight: 600;
+  color: var(--ink-500);
+  margin-top: 2px;
+  line-height: 1.3;
+}
+
+.lineup-pick-note {
+  font-size: 0.77rem;
+  color: var(--ink-700);
+  font-style: italic;
+  margin-top: 3px;
+}
+
+.lineup-pick-badge {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  font-size: 0.74rem;
+  font-weight: 800;
+  white-space: nowrap;
+}
+
+.lineup-pick-badge.is-assigned {
+  background: #2563EB;
+  color: #FFFFFF;
+}
+
+.lineup-pick-badge.is-current {
+  background: #16A34A;
+  color: #FFFFFF;
+}
+
+.lineup-pick-badge.is-open {
+  background: #DCFCE7;
+  color: #166534;
+}
+
+.lineup-pick-badge.is-maybe {
+  background: #FEF3C7;
+  color: #92400E;
+}
+
+.lineup-pick-badge.is-unavail {
+  background: #FEE2E2;
+  color: #991B1B;
+}
